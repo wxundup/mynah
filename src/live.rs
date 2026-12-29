@@ -35,7 +35,7 @@ impl Num { pub fn get(&self) -> f32 { f32::from_bits(self.0.load(Relaxed)) } fn 
 
 #[derive(Default)]
 pub struct Meters {
-    pub input: Num, pub output: Num, pub speech: Num, pub reduction: Num, pub pitch_in: Num, pub pitch_out: Num, pub join: Num,
+    pub input: Num, pub output: Num, pub speech: Num, pub reduction: Num, pub pitch_in: Num, pub pitch_out: Num, pub center: Num, pub join: Num,
     pub mic_ms: Num, pub gpu_ms: Num, pub gpu_worst: Num, pub wait_ms: Num, pub device_ms: Num,
     pub talking: AtomicBool, pub gaps: AtomicU32, pub monitor_gaps: AtomicU32, pub late: AtomicU32,
 }
@@ -60,7 +60,8 @@ pub struct Shared {
     pub settings: ArcSwap<Settings>, pub devices: ArcSwap<Devices>, pub state: Mutex<State>, pub meters: Meters, pub scope: Mutex<VecDeque<(Moment, [u8; ROWS])>>,
     pub input_error: Mutex<String>, pub output_error: Mutex<String>, pub monitor_error: Mutex<String>,
     pub tape: ArcSwap<Option<Tape>>, pub tape_at: AtomicUsize, pub tape_on: AtomicBool, pub tape_loop: AtomicBool,
-    pub heard: Mutex<VecDeque<f32>>, pub matching: Mutex<Matching>, pub matched: Mutex<Option<(String, Matched)>>, want_match: Mutex<Option<(String, Profile)>>,
+    pub heard: Mutex<VecDeque<f32>>, /// While you read aloud for training, everything you say is kept here.
+    pub reading: Mutex<Option<Vec<f32>>>, pub matching: Mutex<Matching>, pub matched: Mutex<Option<(String, Matched)>>, want_match: Mutex<Option<(String, Profile)>>,
     recorder: Mutex<Option<mpsc::Sender<Vec<f32>>>>, pub recording: AtomicBool, reload: AtomicBool, quit: AtomicBool,
 }
 impl Shared {
@@ -81,7 +82,7 @@ impl Live {
         let shared = Arc::new(Shared {
             settings: ArcSwap::from_pointee(settings), devices: ArcSwap::from_pointee(audio::list().unwrap_or_default()), state: Default::default(), meters: Default::default(), scope: Default::default(),
             input_error: Default::default(), output_error: Default::default(), monitor_error: Default::default(), tape: ArcSwap::from_pointee(None), tape_at: Default::default(), tape_on: Default::default(), tape_loop: Default::default(),
-            heard: Default::default(), matching: Default::default(), matched: Default::default(), want_match: Default::default(), recorder: Default::default(), recording: Default::default(), reload: Default::default(), quit: Default::default(),
+            heard: Default::default(), reading: Default::default(), matching: Default::default(), matched: Default::default(), want_match: Default::default(), recorder: Default::default(), recording: Default::default(), reload: Default::default(), quit: Default::default(),
         });
         let (mic_tx, mic_rx) = RingBuffer::new(SR as usize);
         let (out_tx, out_rx) = RingBuffer::new(SR as usize); let (mon_tx, mon_rx) = RingBuffer::new(SR as usize);
@@ -284,6 +285,7 @@ impl Engine {
         let keep = n + RUN_UP * 960;
         if self.dry_past.len() > keep { let d = self.dry_past.len() - keep; self.dry_past.drain(..d); self.low_past.drain(..d / 3); }
         if open && !c.muted { let mut h = s.heard.lock(); h.extend(&self.x); let d = h.len().saturating_sub(HEARD); h.drain(..d); }
+        if open && !s.tape_on.load(Relaxed) && let Some(r) = &mut *s.reading.lock() && r.len() < 20 * 60 * SR as usize { r.extend(&self.x); }
 
         let frames = n / FRAME; let mut marks = [Moment::default(); 32];
         self.wet.clear();
@@ -307,7 +309,7 @@ impl Engine {
                 let t = v.stats;
                 s.meters.gpu_ms.ease(t.total_ms, 0.05); self.worst = (self.worst * 0.998).max(t.total_ms); s.meters.gpu_worst.set(self.worst); s.meters.join.ease(t.join, 0.02);
                 s.meters.pitch_in.set(t.pitch_in); s.meters.pitch_out.set(t.pitch_out);
-                if t.pitch_in > 0.0 { self.center = if self.center > 0.0 { self.center * (t.pitch_in / self.center).powf(0.004 * frames as f32) } else { t.pitch_in }; }
+                if t.pitch_in > 0.0 { self.center = if self.center > 0.0 { self.center * (t.pitch_in / self.center).powf(0.004 * frames as f32) } else { t.pitch_in }; s.meters.center.set(self.center); }
                 for m in &mut marks[..frames.min(32)] { m.pitch_in = t.pitch_in; m.pitch_out = t.pitch_out; }
             } else {
                 if self.speaking { self.tail = v.pause(); self.speaking = false; }

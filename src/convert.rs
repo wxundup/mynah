@@ -6,13 +6,14 @@
 //! voice does not get the hollow, robotic sound of overlaps that cancel each other.
 //!
 //! Time is counted in 10 ms frames. `A` is the end of the timeline, `P` frames of it are kept.
-use crate::{gpu::{Buf, Graph, Shared, Stream}, mel::Mel, setup::Nets, voice::Voice};
+use crate::{gpu::{Buf, Graph, Shared, Stream}, mel::Mel, micro::{Micro, glide}, setup::Nets, voice::Voice};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 pub const CTX: usize = 100;          // content frames of 20 ms
 pub const P: usize = 2 * CTX;        // the same in 10 ms frames
+const MS: usize = 10 * P;            // and in milliseconds, the steps in which pitch reaches the decoder
 pub const FLOW: usize = 64;          // latent frames that reach the decoder
 pub const MATCH: usize = 40;         // newest content frames that use the training-data lookup
 const FIND: usize = 12;              // of those, how many are looked up again per block (the longest block is 10)
@@ -47,8 +48,9 @@ pub struct Tune {
     pub center: f32,     // your usual pitch in Hz, the point `range` stretches around
     pub similarity: f32, // 0..1, pull towards the training data
     pub protect: f32,    // 0..1, share of that pull that also applies to breath and consonants
+    pub wobble: f32,     // 0..1, how much of the unevenness of your vocal cords is passed on
 }
-impl Default for Tune { fn default() -> Self { Self { pitch: 0.0, formant: 0.0, range: 1.0, center: 160.0, similarity: 0.5, protect: 0.33 } } }
+impl Default for Tune { fn default() -> Self { Self { pitch: 0.0, formant: 0.0, range: 1.0, center: 160.0, similarity: 0.5, protect: 0.33, wobble: 1.0 } } }
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Stats { pub total_ms: f32, pub first_ms: f32, pub second_ms: f32, pub join: f32, pub pitch_in: f32, pub pitch_out: f32 }
@@ -67,7 +69,7 @@ pub struct Converter {
     plan: Option<Plan>,
     mel: Mel, model: PitchModel, mel_ring: Vec<f32>,
     ring: Vec<f32>, dry: Vec<f32>,
-    f0: [f32; P], f0_out: [f32; P], cycles: [f64; P + 1],
+    f0: [f32; P], f0_out: [f32; P], micro: Micro, wobble: [f32; MS], hz: [f32; MS], cycles: [f64; MS + 1],
     a: f64, played: f64, t_ref: f64, d_ref: f64, ratio: f64,
     tail: Vec<f32>, fresh: bool, white: Vec<f32>, rng: Rng, sinc: Sinc,
     wet: Vec<f32>, voiced: Vec<f32>,
@@ -100,7 +102,7 @@ impl Converter {
             noise: Shared::new(192 * P)?, warp: Shared::new(FLOW * MAX_K)?, source: Shared::new(MAX_K * up)?, out: Shared::new(MAX_K * up)?,
             feats: Buf::new(CTX * 768)?, found: Shared::new(FIND * 768)?, matched: Shared::new(MATCH * 768)?, known: [false; MATCH], latent: Buf::new(192 * FLOW)?, data, plan: None,
             mel: Mel::new(&nets.mel_file, nets.pitch_model)?, model: nets.pitch_model, mel_ring: vec![0.0; 128 * MELS],
-            ring: vec![0.0; RING], dry: vec![0.0; P * 480], f0: [0.0; P], f0_out: [0.0; P], cycles: [0.0; P + 1],
+            ring: vec![0.0; RING], dry: vec![0.0; P * 480], f0: [0.0; P], f0_out: [0.0; P], micro: Micro::default(), wobble: [0.0; MS], hz: [0.0; MS], cycles: [0.0; MS + 1],
             a: 0.0, played: 0.0, t_ref: 0.0, d_ref: 0.0, ratio: 1.0, tail: vec![], fresh: true,
             white: (0..1 << 17).map(|_| rng.gauss()).collect(), rng, sinc: Sinc::new(1.0), wet: vec![], voiced: vec![], nets,
         };
@@ -203,7 +205,7 @@ impl Converter {
 
         // Slide everything along the timeline.
         push(&mut self.ring, new16); push(&mut self.dry, new48);
-        self.f0.copy_within(frames.., 0); self.f0_out.copy_within(frames.., 0); self.cycles.copy_within(frames.., 0);
+        self.f0.copy_within(frames.., 0); self.f0_out.copy_within(frames.., 0); self.wobble.copy_within(frames * 10.., 0); self.hz.copy_within(frames * 10.., 0); self.cycles.copy_within(frames * 10.., 0);
         self.f0[P - frames..].fill(0.0); self.f0_out[P - frames..].fill(0.0);
         for row in self.noise.chunks_exact_mut(P) { row.copy_within(frames.., 0); }
         for r in 0..192 { for i in P - frames..P { self.noise[r * P + i] = self.rng.gauss() * 0.66666; } }
@@ -247,7 +249,9 @@ impl Converter {
             self.f0[j] = crate::mel::decode_pitch(&self.salience[row..row + BINS], self.model);
             self.f0_out[j] = if self.f0[j] > 0.0 { (tune.center * (self.f0[j] / tune.center).powf(tune.range) * 2f32.powf(tune.pitch / 12.0)).clamp(40.0, 1400.0) } else { 0.0 };
         }
-        for j in locked.max(1) - 1..P { self.cycles[j + 1] = self.cycles[j] + self.f0_out[j] as f64 * 0.01; }
+        let from = if self.fresh { 0 } else { (((self.played - start) * 10.0).ceil().max(0.0) as usize).min(MS) };
+        if tune.wobble > 0.0 { self.micro.run(&self.ring, &self.f0, from, &mut self.wobble); } else { self.wobble[from..].fill(0.0); }
+        for m in from..MS { self.hz[m] = glide(&self.f0_out, m) * (1.0 + self.wobble[m] * tune.wobble); self.cycles[m + 1] = self.cycles[m] + self.hz[m] as f64 * 0.001; }
         if self.cycles[0] > 1e6 { let c = self.cycles[0].floor(); for v in &mut self.cycles { *v -= c; } }
 
         // Second half: say it in the other voice.
@@ -271,9 +275,9 @@ impl Converter {
             let w0 = ((m0 as i64 + m as i64) * self.up as i64) & (self.white.len() as i64 - 1);
             for (i, v) in self.source[m * self.up..(m + 1) * self.up].iter_mut().enumerate() {
                 let t = (t0 + i as f64 * step).clamp(0.0, P as f64 - 1e-6);
-                let j = t as usize; let f = self.f0_out[j];
+                let ms = t * 10.0; let j = (ms as usize).min(MS - 1); let f = self.hz[j];
                 let w = self.white[(w0 as usize + i) & (self.white.len() - 1)];
-                *v = if f > 0.0 { 0.1 * sine(self.cycles[j] + f as f64 * 0.01 * (t - j as f64)) + 0.003 * w } else { 0.033_333 * w };
+                *v = if f > 0.0 { 0.1 * sine(self.cycles[j] + f as f64 * 0.001 * (ms - j as f64)) + 0.003 * w } else { 0.033_333 * w };
             }
         }
         self.start(true)?; self.s1.wait()?;

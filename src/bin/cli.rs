@@ -45,7 +45,7 @@ fn main() -> Result<()> {
             let nets = Nets::load(&paths, &v, pitch, emb)?;
             let timing = Timing { block_ms: num("block", 40.0) as u32, look_ms: num("look", 20.0), fade_ms: num("fade", 10.0) };
             let mut c = Converter::new(nets, &v, timing)?;
-            let tune = Tune { pitch: num("pitch", 0.0), formant: num("formant", 0.0), range: num("range", 1.0), center: num("center", 160.0), similarity: num("similarity", 0.0), protect: num("protect", 0.33) };
+            let tune = Tune { pitch: num("pitch", 0.0), formant: num("formant", 0.0), range: num("range", 1.0), center: num("center", 160.0), similarity: num("similarity", 0.0), protect: num("protect", 0.33), wobble: num("wobble", 1.0) };
             c.warm(&tune)?;
             println!("loaded in {:.2}s on {}, {} MB of GPU memory in use", t.elapsed().as_secs_f32(), gpu::device(), gpu::memory_used() >> 20);
             let n = timing.block_ms as usize * 48;
@@ -56,6 +56,7 @@ fn main() -> Result<()> {
             let (mut down, mut low, mut dry, mut out) = (wav::Down3::default(), vec![], vec![], vec![]);
             let (mut ms, mut joins) = (vec![], vec![]);
             let fx = opt.get("sound").map(|n| mynah::store::presets().into_iter().find(|p| p.0 == n).map(|p| p.1).context("no such sound")).transpose()?;
+            let fx = match opt.get("husk").and_then(|v| v.parse().ok()) { Some(husk) => Some(mynah::fx::Fx { husk_on: true, husk, ..fx.unwrap_or_else(|| mynah::store::presets().remove(1).1) }), None => fx };
             let (mut rack, mut fx_ms) = (mynah::fx::Rack::new(), 0f32);
             let pace = num("pace", 0.0) > 0.0; let begin = Instant::now();
             for (i, b) in x.chunks_exact(n).enumerate() {

@@ -17,6 +17,7 @@ pub mod icon {
     pub const MIC: &str = "\u{e326}"; pub const MIC_OFF: &str = "\u{e328}"; pub const EAR: &str = "\u{e2a6}"; pub const RECORD: &str = "\u{e3ee}"; pub const STOP: &str = "\u{e46c}";
     pub const PLAY: &str = "\u{e3d0}"; pub const PLUS: &str = "\u{e3d4}"; pub const TRASH: &str = "\u{e4a6}"; pub const DOWN: &str = "\u{e136}"; pub const RESET: &str = "\u{e038}"; pub const OPEN: &str = "\u{e256}";
     pub const SAVE: &str = "\u{e248}"; pub const WARN: &str = "\u{e4e0}"; pub const MORE: &str = "\u{e1fe}"; pub const ME: &str = "\u{e4c2}"; pub const CHECK: &str = "\u{e182}"; pub const LOOP: &str = "\u{e3f6}"; pub const WAVE: &str = "\u{e802}";
+    pub const BIRD: &str = "\u{e72c}"; pub const SLIDERS: &str = "\u{e434}"; pub const GEAR: &str = "\u{e272}"; pub const BOOK: &str = "\u{e0e6}"; pub const FITS: &str = "\u{eca8}"; pub const CHAT: &str = "\u{e16c}"; pub const SKIP: &str = "\u{e5a6}";
 }
 
 pub fn body(size: f32) -> FontId { FontId::new(size, FontFamily::Proportional) }
@@ -61,7 +62,7 @@ pub fn button(ui: &mut Ui, ico: &str, label: &str, on: bool, tint: Color32) -> R
 pub fn button_wide(ui: &mut Ui, ico: &str, label: &str, on: bool, tint: Color32, width: f32) -> Response {
     let ink = if on { GROUND } else { TEXT };
     let g = ui.painter().layout_no_wrap(label.into(), if on { strong(15.0) } else { body(15.0) }, ink);
-    let i = (!ico.is_empty()).then(|| ui.painter().layout_no_wrap(ico.into(), FontId::new(16.0, FontFamily::Name("fill".into())), if on { GROUND } else { DIM }));
+    let i = (!ico.is_empty()).then(|| ui.painter().layout_no_wrap(ico.into(), if ico == icon::MORE { body(20.0) } else { FontId::new(16.0, FontFamily::Name("fill".into())) }, if on { GROUND } else { DIM }));
     let iw = i.as_ref().map_or(0.0, |i| i.size().x + if label.is_empty() { 0.0 } else { 7.0 });
     let w = (g.size().x + iw + if label.is_empty() { 14.0 } else { 24.0 }).max(width);
     let (rect, r) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
@@ -143,17 +144,6 @@ pub fn slider(ui: &mut Ui, name: &str, hint: &str, v: &mut f32, range: RangeIncl
         ch |= track(ui, v, range, home, true, VOICE, name).changed();
     });
     ch
-}
-
-/// The same on a single line, for tight places.
-pub fn line(ui: &mut Ui, name: &str, hint: &str, v: &mut f32, range: RangeInclusive<f32>, home: f32, u: Unit) -> bool {
-    ui.horizontal(|ui| {
-        ui.set_height(24.0); ui.spacing_mut().item_spacing.x = 8.0;
-        let (rect, r) = ui.allocate_exact_size(vec2(70.0, 24.0), Sense::hover());
-        ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, name, body(15.0), TEXT);
-        if !hint.is_empty() { r.on_hover_text(hint); }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| value(ui, v, range.clone(), u, true, 54.0) | track(ui, v, range, home, true, VOICE, name).changed()).inner
-    }).inner
 }
 
 /// A drop-down that fills the width. Returns the picked row.

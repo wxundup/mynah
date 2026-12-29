@@ -3,7 +3,7 @@
 | Part | Used for | License |
 |---|---|---|
 | [NVIDIA TensorRT 11.5](https://developer.nvidia.com/tensorrt) (three DLLs in `runtime`, headers in `vendor`) | Running the networks | Headers Apache 2.0, DLLs under NVIDIA's SDK license |
-| [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) and [Applio](https://github.com/IAHispano/Applio) | Voice network design, checkpoint format | MIT |
+| [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) and [Applio](https://github.com/IAHispano/Applio) | Voice network design, checkpoint format, network code used by `tools/train.py` | MIT |
 | [ContentVec](https://github.com/auspicious3000/contentvec) | Understanding speech | MIT |
 | [Spin](https://github.com/vectominist/spin) | Understanding speech, for voices trained with it | MIT |
 | [RMVPE](https://github.com/Dream-High/RMVPE) | Pitch | Apache 2.0 |
@@ -14,6 +14,9 @@
 | [RealFFT](https://github.com/HEnquist/realfft), [windows-rs](https://github.com/microsoft/windows-rs), [rtrb](https://github.com/mgeier/rtrb) | Math, Windows, passing audio between threads | MIT or Apache 2.0 |
 | [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk) | Typeface | SIL Open Font License 1.1 |
 | [Phosphor Icons](https://phosphoricons.com) | Icons | MIT |
+| John Gould, *The Birds of Asia*, volume V, from [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:The_Birds_of_Asia) | The nine birds | Public domain |
+| Henry Gray, *Anatomy of the Human Body*, plates 907, 956 and 994, from Wikimedia Commons | Head, vocal cords, ear | Public domain |
+| Photo "Microphone Neumann U89i" from Wikimedia Commons | The microphone on How it works | Public domain |
 
 Not included: [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio, which is donationware. Mynah downloads it from VB-Audio
 when someone asks for it. Its licence forbids building it into another program's installer without the author's agreement,

@@ -1,29 +1,51 @@
-//! The two live pictures: the scrolling sonogram, drawn the way bird calls are written down, and the tone curve.
+//! The live pictures: the scrolling sonogram, drawn the way bird calls are written down, the waves on the first page, and the tone curve.
 use super::widgets::*;
 use eframe::egui::{self, *};
 use mynah::{fx::{Biquad, Fx, MATCH_BANDS, Shape as Curve, match_filter}, live::*};
 use std::sync::atomic::Ordering::Relaxed;
 
-pub struct Sonogram { tex: TextureHandle, moments: Vec<Moment>, count: usize, shown: f64, pub spectrum: [f32; ROWS], ramp: Vec<Color32> }
+pub struct Sonogram { tex: TextureHandle, moments: Vec<Moment>, turns: Vec<[f32; 2]>, count: usize, shown: f64, pub spectrum: [f32; ROWS], ramp: Vec<Color32> }
 impl Sonogram {
     pub fn new(ctx: &Context) -> Self {
         let ramp = (0..256).map(|i| { let t = i as f32 / 255.0; if t < 0.45 { mix(GROUND, Color32::from_rgb(0x52, 0x42, 0x14), t / 0.45) } else if t < 0.8 { mix(Color32::from_rgb(0x52, 0x42, 0x14), VOICE, (t - 0.45) / 0.35) } else { mix(VOICE, Color32::from_rgb(0xFF, 0xF3, 0xC4), (t - 0.8) / 0.2) } }).collect();
         let tex = ctx.load_texture("sonogram", ColorImage::filled([MOMENTS, ROWS], GROUND), TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR });
-        Self { tex, moments: vec![Moment::default(); MOMENTS], count: 0, shown: 0.0, spectrum: [0.0; ROWS], ramp }
+        Self { tex, moments: vec![Moment { level_in: -100.0, level_out: -100.0, ..Default::default() }; MOMENTS], turns: vec![[0.0; 2]; MOMENTS], count: 0, shown: 0.0, spectrum: [0.0; ROWS], ramp }
     }
     fn pull(&mut self, s: &Shared) {
         let new: Vec<_> = s.scope.lock().drain(..).collect();
         for (m, row) in new {
-            let x = self.count % MOMENTS; self.moments[x] = m; self.count += 1;
+            let x = self.count % MOMENTS; self.moments[x] = m;
+            // How far each wave has turned. A higher voice turns faster, so its wave is drawn tighter. Hiss has no pitch and turns fastest.
+            let old = self.turns[(self.count + MOMENTS - 1) % MOMENTS]; let go = |hz: f32| if hz > 0.0 { hz * 0.0011 } else { 0.41 };
+            self.turns[x] = [old[0] + go(m.pitch_in), old[1] + go(m.pitch_out)]; self.count += 1;
             for (a, v) in self.spectrum.iter_mut().zip(&row) { let v = *v as f32 / 255.0; *a += (v - *a) * if v > *a { 0.5 } else { 0.08 }; }
             let px = row.iter().rev().map(|v| self.ramp[*v as usize]).collect();
             self.tex.set_partial([x, 0], ColorImage::new([1, ROWS], px), TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR });
         }
     }
-    pub fn show(&mut self, ui: &mut Ui, rect: Rect, s: &Shared) {
+    /// Takes in what happened since the last picture. Data arrives in lumps, so a clock of its own keeps everything gliding.
+    pub fn tick(&mut self, ui: &Ui, s: &Shared) {
         self.pull(s);
-        // Data arrives in lumps. A clock of its own keeps the picture gliding.
         self.shown += ui.input(|i| i.stable_dt).min(0.1) as f64 * 50.0; let off = self.count as f64 - 2.0 - self.shown; self.shown += if off.abs() > 12.0 { off } else { off * 0.08 };
+    }
+    /// The pitches of the last few seconds, oldest first: yours and the voice's.
+    pub fn melody(&self, n: usize) -> Vec<(f32, f32)> { (self.count.saturating_sub(n.min(MOMENTS))..self.count).map(|i| { let m = &self.moments[i % MOMENTS]; if m.talking { (m.pitch_in, m.pitch_out) } else { (0.0, 0.0) } }).collect() }
+
+    /// Sound on its way from `a` to `b`. The newest moment leaves at `a`.
+    pub fn ribbon(&self, p: &Painter, a: Pos2, b: Pos2, height: f32, voice: bool, tint: Color32) {
+        const SPAN: f32 = 44.0; let k = voice as usize; let n = ((b.x - a.x).abs() / 1.5) as usize; if n < 8 || self.count < 60 { p.line_segment([a, b], Stroke::new(1.5, mix(GROUND, tint, 0.35))); return; }
+        let mut lines = [const { vec![] }; 3];
+        for i in 0..=n {
+            let u = i as f32 / n as f32; let t = (self.shown - (u * SPAN) as f64).max(0.0); let j = t as usize; let f = (t - j as f64) as f32;
+            let (m0, m1, t0, t1) = (&self.moments[j % MOMENTS], &self.moments[(j + 1) % MOMENTS], self.turns[j % MOMENTS][k], self.turns[(j + 1) % MOMENTS][k]);
+            let level = |m: &Moment| ((if voice { m.level_out } else { m.level_in } + 50.0) / 38.0).clamp(0.0, 1.0); let turn = if t1 >= t0 { t0 + (t1 - t0) * f } else { t0 };
+            let amp = (level(m0) * (1.0 - f) + level(m1) * f) * height * (std::f32::consts::PI * (0.04 + 0.92 * u)).sin().sqrt(); let bend = u * u * (3.0 - 2.0 * u);
+            let mid = pos2(egui::lerp(a.x..=b.x, u), egui::lerp(a.y..=b.y, bend)); let s = |o: f32| (std::f32::consts::TAU * (turn + o)).sin();
+            for (l, (g, o)) in lines.iter_mut().zip([(1.0, 0.0), (0.62, 0.09), (-0.55, 0.04)]) { l.push(mid + vec2(0.0, s(o) * amp * g)); }
+        }
+        for (l, (w, c)) in lines.into_iter().zip([(2.4, 1.0), (1.4, 0.55), (1.2, 0.35)]).rev() { p.line(l, Stroke::new(w, mix(GROUND, tint, c))); }
+    }
+    pub fn show(&mut self, ui: &mut Ui, rect: Rect, s: &Shared) {
         let p = ui.painter().with_clip_rect(rect); p.rect_filled(rect, 0, GROUND);
         let col = (rect.width() / (MOMENTS as f32 - 12.0)).max(2.0); let cols = rect.width() / col;
         let u1 = (self.shown / MOMENTS as f64).fract() as f32 + 1.0; let u0 = u1 - cols / MOMENTS as f32; let half = 0.5 / MOMENTS as f32;
@@ -36,11 +58,13 @@ impl Sonogram {
             if (m.pitch_in <= 0.0 || !m.talking || i + 1 == self.count) && !line.is_empty() { p.line(std::mem::take(&mut line), Stroke::new(2.0, YOU)); }
         }
         if !line.is_empty() { p.line(line, Stroke::new(2.0, YOU)); }
-        // The past fades into the ground, which leaves room for the name.
-        let mut m = Mesh::default(); let mid = rect.left() + rect.width() * 0.55;
-        for (x, a) in [(rect.left(), 245), (rect.left() + 200.0, 215), (mid, 0)] { let c = Color32::from_rgba_unmultiplied(0x0E, 0x11, 0x12, a); m.colored_vertex(pos2(x, rect.top()), c); m.colored_vertex(pos2(x, rect.bottom()), c); }
+        // The past fades into the ground.
+        let mut m = Mesh::default(); let mid = rect.left() + rect.width() * 0.25;
+        for (x, a) in [(rect.left(), 255), (rect.left() + rect.width() * 0.08, 200), (mid, 0)] { let c = Color32::from_rgba_unmultiplied(0x0E, 0x11, 0x12, a); m.colored_vertex(pos2(x, rect.top()), c); m.colored_vertex(pos2(x, rect.bottom()), c); }
         for i in [0u32, 2] { m.add_triangle(i, i + 1, i + 2); m.add_triangle(i + 1, i + 2, i + 3); }
         p.add(m); p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE));
+        let quiet = self.moments.iter().filter(|m| m.talking).count() < 20;
+        if quiet { p.text(rect.center(), Align2::CENTER_CENTER, "Say something, and it is drawn here", body(17.0), DIM); }
         let (a, b) = (s.meters.pitch_in.get(), s.meters.pitch_out.get());
         if a > 0.0 && s.meters.talking.load(Relaxed) {
             let g = p.layout_no_wrap(format!("voice {b:.0} Hz"), strong(14.0), VOICE); let q = p.layout_no_wrap(format!("you {a:.0} Hz"), strong(14.0), YOU);

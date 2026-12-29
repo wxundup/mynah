@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-mod gui { pub mod app; pub mod scene; pub mod widgets; }
+mod gui { pub mod app; pub mod art; pub mod pages; pub mod scene; pub mod widgets; }
 use eframe::egui;
 use mynah::{setup::{Paths, compile_mode}, store::Config};
 
@@ -14,7 +14,7 @@ fn start() -> anyhow::Result<()> {
     let cfg = Config::load(&paths);
     let mark = image::load_from_memory(include_bytes!("../assets/mark.png"))?.to_rgba8();
     let icon = egui::IconData { width: mark.width(), height: mark.height(), rgba: mark.into_raw() };
-    let size = std::env::var("MYNAH_SIZE").ok().and_then(|s| { let (a, b) = s.split_once('x')?; Some([a.parse().ok()?, b.parse().ok()?]) }).unwrap_or([1180.0, 790.0]);
+    let size = std::env::var("MYNAH_SIZE").ok().and_then(|s| { let (a, b) = s.split_once('x')?; Some([a.parse().ok()?, b.parse().ok()?]) }).unwrap_or([1240.0, 820.0]);
     let view = egui::ViewportBuilder::default().with_title("Mynah").with_inner_size(size).with_min_inner_size([1080.0, 680.0]).with_icon(icon).with_drag_and_drop(true);
     eframe::run_native("Mynah", eframe::NativeOptions { viewport: view, ..Default::default() }, Box::new(|cc| Ok(Box::new(gui::app::App::new(cc, paths, cfg))))).map_err(|e| anyhow::anyhow!("{e}"))
 }

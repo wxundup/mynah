@@ -9,7 +9,8 @@ use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 #[derive(Deserialize)] struct Slot { name: String, shape: Vec<usize>, offset: usize, bytes: usize }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Voice { pub id: String, pub name: String, pub rate: u32, pub rows: usize, #[serde(default)] pub epochs: String, #[serde(skip)] pub dir: PathBuf }
+pub struct Voice { pub id: String, pub name: String, pub rate: u32, pub rows: usize, #[serde(default)] pub epochs: String, /// The file it came from, which training needs.
+    #[serde(default)] pub source: PathBuf, #[serde(skip)] pub dir: PathBuf }
 
 impl Voice {
     pub fn load_index(&self) -> Result<Vec<f32>> {
@@ -97,7 +98,7 @@ pub fn import(paths: &Paths, file: &Path, index_file: Option<&Path>, name: Optio
             Some(p) => { let x = index::read(p)?; fs::write(tmp.join("index.bin"), bytemuck::cast_slice(&x))?; x.len() / index::WIDTH }
             None => 0,
         };
-        let v = Voice { id: id.clone(), name, rate, rows, epochs: root.get("info").and_then(|v| v.str()).unwrap_or_default(), dir: tmp.clone() };
+        let v = Voice { id: id.clone(), name, rate, rows, epochs: root.get("info").and_then(|v| v.str()).unwrap_or_default(), source: file.to_path_buf(), dir: tmp.clone() };
         v.save()?;
         Ok(v)
     })();

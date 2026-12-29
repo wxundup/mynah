@@ -1,17 +1,20 @@
 //! What the app remembers: the general settings, the sound of each voice, and saved effect presets.
 use crate::{convert::Tune, fx::{Band, Fx, MicKind}, likeness::Profile, live::Settings, setup::Paths, voice::{self, Voice}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Everything that belongs to one voice.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Sound { pub tune: Tune, pub fx: Fx, pub target: Option<Profile>, pub target_name: String, pub fitted: bool }
-impl Default for Sound { fn default() -> Self { Self { tune: Tune { center: 0.0, similarity: 0.6, ..Tune::default() }, fx: Fx::default(), target: None, target_name: String::new(), fitted: false } } }
+pub struct Sound { pub tune: Tune, pub fx: Fx, pub target: Option<Profile>, pub target_name: String, pub fitted: bool, /// Which bird stands for it, once you picked one.
+    pub bird: Option<u8> }
+impl Default for Sound { fn default() -> Self { Self { tune: Tune { center: 0.0, similarity: 0.6, ..Tune::default() }, fx: Fx::default(), target: None, target_name: String::new(), fitted: false, bird: None } } }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config { pub settings: Settings, pub key_mute: u16, pub key_bypass: u16, pub presets: Vec<(String, Fx)> }
-impl Default for Config { fn default() -> Self { Self { settings: Settings::default(), key_mute: 0, key_bypass: 0, presets: vec![] } } }
+pub struct Config { pub settings: Settings, pub key_mute: u16, pub key_bypass: u16, pub presets: Vec<(String, Fx)>, /// Your usual pitch in Hz, once Mynah has heard you.
+    pub pitch: f32, /// Where the recordings of each voice are, by voice.
+    pub recordings: Vec<(String, PathBuf)> }
+impl Default for Config { fn default() -> Self { Self { settings: Settings::default(), key_mute: 0, key_bypass: 0, presets: vec![], pitch: 0.0, recordings: vec![] } } }
 
 fn read<T: DeserializeOwned>(p: &Path) -> Option<T> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() }
 fn write<T: Serialize>(p: &Path, v: &T) { if let Ok(b) = serde_json::to_vec_pretty(v) { let _ = voice::write(p, &b); } }
@@ -29,7 +32,7 @@ pub fn presets() -> Vec<(&'static str, Fx)> {
     let d = Fx::default(); let b = |hz, gain, q| Band { hz, gain, q };
     vec![
         ("Natural", d.clone()),
-        ("Untouched", Fx { dynamics_on: false, smooth_on: false, comp_on: false, matched_on: false, low_cut_on: false, ..d.clone() }),
+        ("Untouched", Fx { husk_on: false, dynamics_on: false, smooth_on: false, comp_on: false, matched_on: false, low_cut_on: false, ..d.clone() }),
         ("Close and warm", Fx { warmth_on: true, warmth: 0.3, eq_on: true, eq: [b(160.0, 2.5, 0.7), b(420.0, -2.0, 0.9), b(3_200.0, 1.0, 0.8), b(9_000.0, 2.0, 0.6)], threshold: -24.0, ratio: 3.0, air_on: true, air: 0.3, breath_on: true, breath: 0.25, ..d.clone() }),
         ("Real room", Fx { mic_on: true, mic: MicKind::Dynamic, mic_amount: 0.4, room_on: true, room: 0.16, room_size: 0.18, noise_on: true, noise: 0.3, breath_on: true, breath: 0.35, ..d.clone() }),
         ("Gaming headset", Fx { mic_on: true, mic: MicKind::Headset, mic_amount: 0.8, noise_on: true, noise: 0.45, warmth_on: true, warmth: 0.2, breath_on: true, breath: 0.4, ..d.clone() }),
