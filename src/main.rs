@@ -1,0 +1,25 @@
+#![windows_subsystem = "windows"]
+mod gui { pub mod app; pub mod scene; pub mod widgets; }
+use eframe::egui;
+use mynah::{setup::{Paths, compile_mode}, store::Config};
+
+fn main() {
+    if compile_mode() { return; }
+    if let Err(e) = start() { rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Mynah could not start").set_description(format!("{e:#}")).show(); }
+}
+fn start() -> anyhow::Result<()> {
+    let paths = Paths::find()?;
+    // Two copies would fight over the same microphone and cable.
+    let _one = match single() { Some(l) => l, None => { rfd::MessageDialog::new().set_title("Mynah").set_description("Mynah is already open.").show(); return Ok(()); } };
+    let cfg = Config::load(&paths);
+    let mark = image::load_from_memory(include_bytes!("../assets/mark.png"))?.to_rgba8();
+    let icon = egui::IconData { width: mark.width(), height: mark.height(), rgba: mark.into_raw() };
+    let size = std::env::var("MYNAH_SIZE").ok().and_then(|s| { let (a, b) = s.split_once('x')?; Some([a.parse().ok()?, b.parse().ok()?]) }).unwrap_or([1180.0, 790.0]);
+    let view = egui::ViewportBuilder::default().with_title("Mynah").with_inner_size(size).with_min_inner_size([1080.0, 680.0]).with_icon(icon).with_drag_and_drop(true);
+    eframe::run_native("Mynah", eframe::NativeOptions { viewport: view, ..Default::default() }, Box::new(|cc| Ok(Box::new(gui::app::App::new(cc, paths, cfg))))).map_err(|e| anyhow::anyhow!("{e}"))
+}
+fn single() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::{Win32::{Foundation::{ERROR_ALREADY_EXISTS, GetLastError}, System::Threading::CreateMutexW}, core::w};
+    if std::env::var_os("MYNAH_DATA").is_some() { return Some(Default::default()); }
+    unsafe { let h = CreateMutexW(None, false, w!("Local\\Mynah")).ok()?; (GetLastError() != ERROR_ALREADY_EXISTS).then_some(h) }
+}

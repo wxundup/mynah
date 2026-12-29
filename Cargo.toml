@@ -1,0 +1,61 @@
+[package]
+name = "mynah"
+version = "0.1.0"
+edition = "2024"
+description = "Real-time RVC voice changer for NVIDIA GPUs"
+
+[lib]
+name = "mynah"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mynah"
+path = "src/main.rs"
+
+[[bin]]
+name = "mynah-cli"
+path = "src/bin/cli.rs"
+
+[features]
+# Lets a script take pictures of the window and click in it.
+inspect = []
+
+[dependencies]
+anyhow = "1"
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+rfd = { version = "0.18", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+half = { version = "2.7", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
+memmap2 = "0.9"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+realfft = "3.5"
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rtrb = "0.3"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "wav", "pcm", "adpcm"] }
+parking_lot = "0.12"
+arc-swap = "1"
+nnnoiseless = { version = "0.5.2", default-features = false }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Performance", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_System_Variant", "Win32_System_Com_StructuredStorage", "Win32_Devices_Properties", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Wdk_Graphics_Direct3D"] }
+
+[build-dependencies]
+cc = "1"
+winresource = "0.1"
+
+[profile.dev]
+opt-level = 2
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = 1
+panic = "unwind"
+
+# Fast rebuilds while working on the window.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+debug = 0

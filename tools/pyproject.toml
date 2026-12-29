@@ -1,0 +1,5 @@
+[project]
+name = "mynah-tools"
+version = "0.1.0"
+description = "Developer tools: exports the open networks to ONNX and checks the engine against PyTorch. The app itself needs no Python."
+requires-python = "==3.12.*"
