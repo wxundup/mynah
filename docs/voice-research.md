@@ -75,9 +75,9 @@ People ask for a scale because simple voice changers fall apart on it. All four 
 | Melody at 130 %, now | 1 cent | 68 cents |
 | Melody at 115 %, the most Set this up for me now uses | 1 cent | 36 cents |
 
-The problem was the melody setting. Set this up for me used to stretch your ups and downs by up to 30 percent to match a livelier voice, and that stretched a scale too. Mynah now notices held notes (`src/melody.rs`) and freezes the stretch while you sing. The detector was active during 73 to 94 percent of the scales and 0 to 7 percent of ordinary talking. The remaining worst steps come from a shaky first note, before it has noticed.
+The problem was the melody setting. Set this up for me used to stretch your ups and downs by up to 30 percent to match a livelier voice, and that stretched a scale too. Mynah now notices held notes (`src/melody.rs`) and freezes the stretch while you sing. The detector was active during 85 to 93 percent of the scales and 0 to 7 percent of ordinary talking. The remaining worst steps come from a shaky first note, before it has noticed.
 
-The movement inside each note survives: 16 cents in, 16 cents out. The scale reached 523 Hz, although 99 percent of the voice's own recordings lie below 441. Raised by 18 semitones it still held. At 21, near 990 Hz at the top, 10 percent of the pitch was lost.
+The movement inside each note survives: 10 to 16 cents going in, 13 to 16 coming out. The scale reached 523 Hz, although 99 percent of the voice's own recordings lie below 441. Raised by 18 semitones it still held. At 21, near 990 Hz at the top, 10 percent of the pitch was lost.
 
 Loudness only follows you about half way, because the loudness and Even out effects flatten it, as a call would.
 
@@ -98,7 +98,7 @@ All rows convert the same 32 sentences of a male speaker (CMU ARCTIC `bdl`) to t
 
 What this does and does not show:
 
-- Breath and beat-to-beat change moved most of the way to a real person. Those are the two things that were measurably missing.
+- Breath moved about four fifths of the way to the real person, and beat-to-beat change about two fifths. Those are the two things that were measurably missing.
 - The naturalness score cannot tell any of it apart from a real person, who scores 4.32 himself. It has run out of room, so only ears can judge from here.
 - **Fitting made no difference these scores can see**, compared with the unfitted voice at its normal settings. With the index lookup turned off it went from 4.25 to 4.30 and from 0.73 to 0.74, which is within the noise. A version trained without any recording of the speaker did as well as one with. A second speaker showed the same. Whether you can hear it on your own voice is an open question, which is why the page has a Before button.
 
