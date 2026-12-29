@@ -14,13 +14,27 @@ Asked for, and where it stands.
 - [x] A proper interface
 - [x] Install VB-CABLE for people who do not have it
 - [x] Packaged app that starts without a console or batch file
+- [x] Private GitHub repository
+- [x] An interface a casual person understands: six pages, pictures that show what each thing does
+- [x] Research: how a throat makes a voice, what a microphone adds, what gives an AI voice away (docs/voice-research.md)
+- [x] Put the liveliness back: pitch wobble beat by beat, breath that pulses with the voice
+- [x] Train the voice on the user's own sounds (Fit to me)
 
 Decided: no code from Vonovox. It is closed source, so only the open projects under it are used.
 
 Left out or open:
 
 - [ ] Try it with the real microphone and by ear (needs YJ)
+- [ ] Hear whether Fit to me helps YJ's voice. The scores cannot tell it apart from the voice at its normal settings.
+- [ ] A voice trained on a real person's recordings. BrattyWarm learned from generated speech, and that caps it.
+- [ ] A better decoder than HiFi-GAN, the largest remaining source of an artificial sound. Every voice would need training again.
 - [ ] AP-BWE upscaling. It wants to hear far ahead, which costs delay. "Air" fills the top octave without any.
 - [ ] ASIO devices. Windows' own low-latency and exclusive modes are used instead.
 - [ ] Run the VB-CABLE installer for real on a PC without it. Everything up to starting it is tested.
 - [ ] Before sharing: VB-Audio's agreement to the install button, compiler files for other NVIDIA generations, and NVIDIA's redistribution terms
+
+Asked 2026-12-29: the do re mi exercise
+
+- [x] Research how a voice goes up and down in pitch, and add it to docs/voice-research.md
+- [x] Sing a rising do re mi fa sol la ti do through Mynah and have every note come out in tune and steady (measured, not heard)
+- [x] Build what was missing: held notes are noticed, and the melody setting leaves them alone

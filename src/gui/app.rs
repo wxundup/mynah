@@ -104,7 +104,7 @@ impl App {
         while let Ok(d) = self.rx.try_recv() {
             if !matches!(d, Done::Fitted(..)) && !self.busy.is_empty() { self.busy.remove(0); }
             match d {
-                Done::Voice(Ok(v)) => { self.voices = voice::list(&self.paths); self.flock(); if v.rows == 0 { self.say(format!("{} has no index file, so Pull towards the voice does nothing for it.", v.name)); } self.choose(v.id); }
+                Done::Voice(Ok(v)) => { self.voices = voice::list(&self.paths); self.flock(); if v.rows == 0 { self.say(format!("{} has no index file, so Pull to the voice does nothing for it.", v.name)); } self.choose(v.id); }
                 Done::Tape(Ok(t)) => { if inspect("MYNAH_PLAY").is_some() { self.live.shared.tape_loop.store(true, Relaxed); } self.live.play(t) },
                 Done::Target(id, name, Ok(p)) => if id == self.cfg.settings.voice { self.sound.target = Some(p); self.sound.target_name = name; self.sound.fitted = false; self.listening = true; self.push(); },
                 Done::Nothing => {}

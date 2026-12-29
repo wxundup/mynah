@@ -93,7 +93,7 @@ pub fn ladder(ui: &mut Ui, you: f32, name: &str, pitch: &mut f32, live: Option<(
     let yx = x(base.clamp(LOW, HIGH)); let green = if you > 0.0 { YOU } else { mix(GROUND, YOU, 0.45) };
     let head = |x: f32, up: bool, c: Color32| { let (a, b) = if up { (y - 17.0, y - 27.0) } else { (y + 17.0, y + 28.0) }; p.add(egui::Shape::convex_polygon(vec![pos2(x, a), pos2(x - 7.0, b), pos2(x + 7.0, b)], c, Stroke::NONE)); };
     head(yx, true, green); head(vx, false, if r.hovered() || r.dragged() || r.has_focus() { mix(VOICE, Color32::WHITE, 0.3) } else { VOICE });
-    let text = |x: f32, y: f32, t: String, c: Color32| { let g = p.layout_no_wrap(t, strong(15.0), c); let left = (x - g.size().x / 2.0).clamp(rect.left(), rect.right() - g.size().x); p.galley(pos2(left, y), g, c); };
+    let text = |x: f32, y: f32, t: String, c: Color32| { let g = p.layout_no_wrap(t, strong(15.0), c); let left = (x - g.size().x / 2.0).min(rect.right() - g.size().x).max(rect.left()); p.galley(pos2(left, y), g, c); };
     text(yx, rect.top() + 14.0, if you > 0.0 { format!("You, {you:.0} Hz") } else { "Talk for a moment and you appear here".into() }, green);
     text(vx, y + 32.0, if you > 0.0 { format!("{name}, {now:.0} Hz") } else { name.to_string() }, VOICE);
     r.widget_info(|| WidgetInfo::slider(true, *pitch as f64, "Pitch")); r.on_hover_cursor(CursorIcon::Grab).on_hover_text("Drag to where the voice should be. Double-click to use your own height.");

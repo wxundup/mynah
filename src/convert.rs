@@ -69,7 +69,7 @@ pub struct Converter {
     plan: Option<Plan>,
     mel: Mel, model: PitchModel, mel_ring: Vec<f32>,
     ring: Vec<f32>, dry: Vec<f32>,
-    f0: [f32; P], f0_out: [f32; P], micro: Micro, wobble: [f32; MS], hz: [f32; MS], cycles: [f64; MS + 1],
+    f0: [f32; P], f0_out: [f32; P], micro: Micro, melody: crate::melody::Melody, wobble: [f32; MS], hz: [f32; MS], cycles: [f64; MS + 1],
     a: f64, played: f64, t_ref: f64, d_ref: f64, ratio: f64,
     tail: Vec<f32>, fresh: bool, white: Vec<f32>, rng: Rng, sinc: Sinc,
     wet: Vec<f32>, voiced: Vec<f32>,
@@ -102,7 +102,7 @@ impl Converter {
             noise: Shared::new(192 * P)?, warp: Shared::new(FLOW * MAX_K)?, source: Shared::new(MAX_K * up)?, out: Shared::new(MAX_K * up)?,
             feats: Buf::new(CTX * 768)?, found: Shared::new(FIND * 768)?, matched: Shared::new(MATCH * 768)?, known: [false; MATCH], latent: Buf::new(192 * FLOW)?, data, plan: None,
             mel: Mel::new(&nets.mel_file, nets.pitch_model)?, model: nets.pitch_model, mel_ring: vec![0.0; 128 * MELS],
-            ring: vec![0.0; RING], dry: vec![0.0; P * 480], f0: [0.0; P], f0_out: [0.0; P], micro: Micro::default(), wobble: [0.0; MS], hz: [0.0; MS], cycles: [0.0; MS + 1],
+            ring: vec![0.0; RING], dry: vec![0.0; P * 480], f0: [0.0; P], f0_out: [0.0; P], micro: Micro::default(), melody: Default::default(), wobble: [0.0; MS], hz: [0.0; MS], cycles: [0.0; MS + 1],
             a: 0.0, played: 0.0, t_ref: 0.0, d_ref: 0.0, ratio: 1.0, tail: vec![], fresh: true,
             white: (0..1 << 17).map(|_| rng.gauss()).collect(), rng, sinc: Sinc::new(1.0), wet: vec![], voiced: vec![], nets,
         };
@@ -247,8 +247,9 @@ impl Converter {
         for j in (P - MELS).max(locked.min(P))..P {
             let row = (j + MELS - P) * BINS;
             self.f0[j] = crate::mel::decode_pitch(&self.salience[row..row + BINS], self.model);
-            self.f0_out[j] = if self.f0[j] > 0.0 { (tune.center * (self.f0[j] / tune.center).powf(tune.range) * 2f32.powf(tune.pitch / 12.0)).clamp(40.0, 1400.0) } else { 0.0 };
         }
+        self.melody.hear(&self.f0, frames, tune.range, tune.center);
+        for j in (P - MELS).max(locked.min(P))..P { let f = self.f0[j]; self.f0_out[j] = if f > 0.0 { (f * (self.melody.stretch(f) + tune.pitch / 12.0).exp2()).clamp(40.0, 1400.0) } else { 0.0 }; }
         let from = if self.fresh { 0 } else { (((self.played - start) * 10.0).ceil().max(0.0) as usize).min(MS) };
         if tune.wobble > 0.0 { self.micro.run(&self.ring, &self.f0, from, &mut self.wobble); } else { self.wobble[from..].fill(0.0); }
         for m in from..MS { self.hz[m] = glide(&self.f0_out, m) * (1.0 + self.wobble[m] * tune.wobble); self.cycles[m + 1] = self.cycles[m] + self.hz[m] as f64 * 0.001; }

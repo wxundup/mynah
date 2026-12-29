@@ -2,7 +2,6 @@
 //! smoother than any throat. This finds the small wobbles in between, once per millisecond, so they can be passed on.
 //!
 //! The three lowest harmonics are shifted down to 0 Hz with the coarse pitch. What still turns afterwards is the wobble.
-//! `tools/micro.py` does the same during training.
 use std::f32::consts::TAU;
 
 const HOP: usize = 16; // samples per millisecond at 16 kHz

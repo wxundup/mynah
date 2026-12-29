@@ -98,7 +98,7 @@ pub fn import(paths: &Paths, file: &Path, index_file: Option<&Path>, name: Optio
             Some(p) => { let x = index::read(p)?; fs::write(tmp.join("index.bin"), bytemuck::cast_slice(&x))?; x.len() / index::WIDTH }
             None => 0,
         };
-        let v = Voice { id: id.clone(), name, rate, rows, epochs: root.get("info").and_then(|v| v.str()).unwrap_or_default(), source: file.to_path_buf(), dir: tmp.clone() };
+        let v = Voice { id: id.clone(), name, rate, rows, epochs: root.get("info").and_then(|v| v.str()).unwrap_or_default(), source: std::path::absolute(file)?, dir: tmp.clone() };
         v.save()?;
         Ok(v)
     })();
@@ -143,7 +143,9 @@ fn import_zip(paths: &Paths, file: &Path, name: Option<&str>) -> Result<Voice> {
         let m = out(&model, "voice.pth")?;
         let i = index.as_deref().map(|i| out(i, "voice.index")).transpose()?;
         let stem = model.rsplit(['/', '\\']).next().unwrap_or(&model).trim_end_matches(".pth").to_string();
-        import(paths, &m, i.as_deref(), Some(name.unwrap_or(&stem)))
+        let mut v = import(paths, &m, i.as_deref(), Some(name.unwrap_or(&stem)))?;
+        // Fitting starts from the .pth, and the unpacked one would be gone.
+        let kept = v.dir.join("voice.pth"); fs::rename(&m, &kept)?; v.source = std::path::absolute(kept)?; v.save()?; Ok(v)
     })();
     let _ = fs::remove_dir_all(&tmp);
     r

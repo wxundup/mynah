@@ -71,7 +71,7 @@ pub fn start(paths: &Paths, tools: Tools, from: &Voice, name: String, target: &P
         }
         let ok = child.lock().as_mut().and_then(|c| c.wait().ok()).is_some_and(|s| s.success());
         let r = (|| -> Result<Fitted> {
-            if stop.load(Relaxed) { bail!(""); }
+            if stop.load(Relaxed) { bail!("Stopped."); }
             if !ok || !out.exists() { let log = fs::read_to_string(work.join("log.txt")).unwrap_or_default(); let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim(); bail!("Training stopped: {last}"); }
             progress.lock().stage = "Adding the voice".into();
             let mut v = voice::import(&paths, &out, None, Some(&name))?;
@@ -80,6 +80,8 @@ pub fn start(paths: &Paths, tools: Tools, from: &Voice, name: String, target: &P
             v.source = from.source.clone(); v.save()?; let _ = fs::remove_file(&out);
             Ok(Fitted { voice: v, target_pitch, your_pitch })
         })();
+        // Whoever stopped it has moved on, and may already be running the next one.
+        if stop.load(Relaxed) { if let Ok(f) = r { let _ = fs::remove_dir_all(&f.voice.dir); } return; }
         done(r);
     });
     Ok(job)

@@ -54,6 +54,7 @@ if __name__ == "__main__":
             if want: r["mos"] = np.mean([mos(z[i:i + 80000]) for i in range(0, max(1, len(z) - 40000), 80000)])
             if tgt is not None: r["like"] = float(speaker(z) @ tgt)
             R.append(r)
+        if not R: print(p, "has no speech"); continue
         if src:  # how far the pitch that comes out is from the one that was asked for
             q = librosa.load(p, sr=16000)[0].astype("f8"); f = pw.harvest(q, 16000, f0_floor=80, f0_ceil=600)[0]; n = min(len(f), len(want_f)); v = (f[:n] > 0) & (want_f[:n] > 0); c = np.abs(1200 * np.log2(f[:n][v] / want_f[:n][v])); R[0]["cents"] = np.median(c); R[0]["jumps"] = 100 * np.mean(c > 300)
         print(f"{'/'.join(p.replace(chr(92), '/').rstrip('/').split('/')[-2:])[-34:]:<34}", "  ".join(f"{k} {np.nanmean([r[k] for r in R if k in r]):.2f}" for k in R[0]), flush=True)

@@ -11,6 +11,7 @@ pub mod input;
 pub mod likeness;
 pub mod live;
 pub mod mel;
+pub mod melody;
 pub mod micro;
 pub mod pth;
 pub mod setup;

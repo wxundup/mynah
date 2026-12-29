@@ -67,6 +67,6 @@ Cards other than the RTX 50 series need their own `nvinfer_builder_resource_sm*_
 
 Checks: `mynah-cli render VOICE in.wav out.wav`, `bench VOICE`, `live VOICE in.wav` (through real devices),
 `soak in.wav out.wav` (changes every setting at random). `tools/check_engine.py` compares the engine with PyTorch, `tools/lab.sh` measures how natural a voice
-sounds, and
+sounds, `tools/scale.py` checks a sung scale note by note, and
 `tools/shot.sh` takes pictures of the window. `mynah-cli devices` lists the audio devices and which apps use them.
 `cargo test -- --ignored` also downloads the VB-CABLE installer and checks its signature, without starting it. Set `MYNAH_DATA` to keep tests away from your own voices.

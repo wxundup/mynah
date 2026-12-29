@@ -60,7 +60,7 @@ pub struct Matched { pub tune: Tune, pub tone: [f32; MATCH_BANDS], pub before: f
 /// Tries settings on a recording of you and keeps the ones that land closest to `target`.
 pub fn settle(paths: &Paths, voice: &Voice, pitch: crate::convert::PitchModel, embedder: Embedder, you: &[f32], target: &Profile, now: &Tune) -> Result<Matched> {
     let me = Profile::of(you)?;
-    let mut tune = Tune { center: me.pitch, pitch: 12.0 * (target.pitch / me.pitch).log2(), range: (target.spread / me.spread).sqrt().clamp(0.8, 1.3), ..*now };
+    let mut tune = Tune { center: me.pitch, pitch: 12.0 * (target.pitch / me.pitch).log2(), range: (target.spread / me.spread).sqrt().clamp(0.87, 1.15), ..*now };
     tune.pitch = tune.pitch.clamp(-24.0, 24.0);
     let _q = crate::gpu::quiet();
     let mut c = Converter::new(Nets::load(paths, voice, pitch, embedder)?, voice, Timing { block_ms: 200, look_ms: 60.0, fade_ms: 10.0 })?;
