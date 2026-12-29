@@ -22,7 +22,6 @@ pub enum MicKind { Studio, Dynamic, Headset, Laptop, Phone }
 pub struct Fx {
     pub dynamics_on: bool, pub dynamics: f32,
     pub breath_on: bool, pub breath: f32,
-    pub husk_on: bool, pub husk: f32,
     pub smooth_on: bool, pub smooth: f32,
     pub air_on: bool, pub air: f32,
     pub low_cut_on: bool, pub low_cut: f32,
@@ -41,10 +40,10 @@ impl Default for Fx {
     fn default() -> Self {
         let b = |hz, q| Band { hz, gain: 0.0, q };
         Self {
-            dynamics_on: true, dynamics: 0.5, breath_on: false, breath: 0.35, husk_on: true, husk: 0.5, smooth_on: true, smooth: 0.4, air_on: false, air: 0.4,
+            dynamics_on: true, dynamics: 0.5, breath_on: false, breath: 0.35, smooth_on: true, smooth: 0.4, air_on: false, air: 0.4,
             low_cut_on: true, low_cut: 70.0, high_cut_on: false, high_cut: 14_000.0, eq_on: false, eq: [b(150.0, 0.8), b(500.0, 0.8), b(2_500.0, 0.8), b(7_000.0, 0.8)],
             matched_on: true, matched: [0.0; MATCH_BANDS], comp_on: true, threshold: -20.0, ratio: 2.5, attack: 8.0, release: 120.0, makeup: 0.0,
-            warmth_on: false, warmth: 0.3, chorus_on: false, chorus: 0.3, chorus_rate: 0.8, room_on: false, room: 0.2, room_size: 0.25,
+            warmth_on: false, warmth: 0.3, chorus_on: false, chorus: 0.3, chorus_rate: 0.8, room_on: true, room: 0.08, room_size: 0.1,
             mic_on: false, mic: MicKind::Dynamic, mic_amount: 0.6, noise_on: false, noise: 0.3, volume: 0.0,
         }
     }
@@ -95,7 +94,6 @@ impl Biquad {
     fn settle(&mut self) { if self.z1.abs() < 1e-20 { self.z1 = 0.0; } if self.z2.abs() < 1e-20 { self.z2 = 0.0; } }
 }
 
-#[inline(always)] fn husky(b: &mut [Biquad; 3], x: f32) -> f32 { let y = b[0].run(x); let y = b[1].run(y); b[2].run(y) }
 #[inline(always)] fn pair(b: &mut [Biquad; 2], x: f32) -> f32 { let y = b[0].run(x); b[1].run(y) }
 
 struct Delay { b: Vec<f32>, at: usize }
@@ -111,14 +109,14 @@ const ROOM_LINES: [usize; 4] = [1_117, 1_433, 1_709, 2_003];
 const ECHOES: [(usize, f32); 6] = [(211, 0.62), (353, -0.5), (521, 0.42), (739, -0.33), (997, 0.27), (1_301, -0.2)];
 
 pub struct Rack {
-    now: Fx, on: [f32; 16], rng: Rng,
-    env_wet: f32, env_dry: f32, follow: f32, unvoiced: f32, breath_hp: [Biquad; 2], husk_hp: [Biquad; 2], husk_noise: [Biquad; 3], husk_env: f32,
+    now: Fx, on: [f32; 14], rng: Rng,
+    env_wet: f32, env_dry: f32, follow: f32, unvoiced: f32, breath_hp: [Biquad; 2],
     low: [Biquad; 2], high: [Biquad; 2], eq: [Biquad; 4], matched: [Biquad; MATCH_BANDS],
     smooth_det: [Biquad; 6], smooth_cut: [Biquad; 6], smooth_env: [f32; 6], smooth_avg: [f32; 6], smooth_gain: [f32; 6],
     air_in: [Biquad; 2], air_out: [Biquad; 2], air_phase: f32,
     comp_env: f32, comp_gain: f32, dc: f32, dc_x: f32,
     chorus: Delay, lfo: f32, room_in: Delay, room: [Delay; 4], room_lp: [f32; 4], room_hp: Biquad,
-    mic: [Biquad; 5], noise: [Biquad; 2], limit: f32, tick: usize, pub reduction: f32,
+    mic: [Biquad; 5], desk: Delay, wear: (usize, f32, f32, f32), worn: f32, noise: [Biquad; 2], grit: [Biquad; 2], limit: f32, tick: usize, pub reduction: f32,
 }
 
 impl Default for Rack { fn default() -> Self { Self::new() } }
@@ -126,12 +124,11 @@ impl Rack {
     pub fn new() -> Self {
         let z = Biquad::default();
         let mut r = Self {
-            now: Fx::default(), on: [0.0; 16], rng: Rng(0x1234_5678_9abc_def1), env_wet: 0.0, env_dry: 0.0, follow: 1.0, unvoiced: 0.0, breath_hp: [Biquad::new(Shape::High, 4_200.0, 0.54), Biquad::new(Shape::High, 4_200.0, 1.31)],
-            husk_hp: [Biquad::new(Shape::High, 2_600.0, 0.54), Biquad::new(Shape::High, 2_600.0, 1.31)], husk_noise: [Biquad::new(Shape::High, 2_600.0, 0.54), Biquad::new(Shape::High, 2_600.0, 1.31), Biquad::new(Shape::Low, 9_000.0, 0.6)], husk_env: 0.0,
+            now: Fx::default(), on: [0.0; 14], rng: Rng(0x1234_5678_9abc_def1), env_wet: 0.0, env_dry: 0.0, follow: 1.0, unvoiced: 0.0, breath_hp: [Biquad::new(Shape::High, 4_200.0, 0.54), Biquad::new(Shape::High, 4_200.0, 1.31)],
             low: [z; 2], high: [z; 2], eq: [z; 4], matched: [z; MATCH_BANDS], smooth_det: [z; 6], smooth_cut: [z; 6], smooth_env: [0.0; 6], smooth_avg: [0.0; 6], smooth_gain: [0.0; 6],
             air_in: [Biquad::new(Shape::High, 6_500.0, 0.7), Biquad::new(Shape::Low, 11_500.0, 0.7)], air_out: [Biquad::new(Shape::High, 11_500.0, 0.7), Biquad::new(Shape::Low, 18_500.0, 0.7)], air_phase: 0.0,
             comp_env: 0.0, comp_gain: 1.0, dc: 0.0, dc_x: 0.0, chorus: Delay::new(4_096), lfo: 0.0, room_in: Delay::new(4_096), room: ROOM_LINES.map(|n| Delay::new(n * 2)), room_lp: [0.0; 4], room_hp: Biquad::new(Shape::High, 180.0, 0.7),
-            mic: [z; 5], noise: [Biquad::new(Shape::Low, 5_000.0, 0.5), Biquad::new(Shape::High, 90.0, 0.7)], limit: 1.0, tick: 0, reduction: 0.0,
+            mic: [z; 5], desk: Delay::new(256), wear: (1, 0.0, 0.0, 0.0), worn: 0.0, noise: [Biquad::new(Shape::Low, 5_000.0, 0.5), Biquad::new(Shape::High, 90.0, 0.7)], grit: [Biquad::new(Shape::Low, 6_500.0, 0.6), Biquad::new(Shape::High, 500.0, 0.7)], limit: 1.0, tick: 0, reduction: 0.0,
         };
         for (i, hz) in SMOOTH_HZ.iter().enumerate() { r.smooth_det[i].set(Shape::Band, *hz, 2.6); }
         r.update(&Fx::default(), 1.0);
@@ -143,8 +140,8 @@ impl Rack {
         let n = &mut self.now;
         let go = |a: &mut f32, b: f32| { *a += (b - *a) * k; if (b - *a).abs() < 1e-4 { *a = b; } };
         let hz = |a: &mut f32, b: f32| *a = (a.ln() + (b.max(10.0).ln() - a.ln()) * k).exp();
-        for (o, t) in self.on.iter_mut().zip([to.dynamics_on, to.breath_on, to.smooth_on, to.air_on, to.low_cut_on, to.high_cut_on, to.eq_on, to.matched_on, to.comp_on, to.warmth_on, to.chorus_on, to.room_on, to.mic_on, to.noise_on, true, to.husk_on]) { go(o, t as u8 as f32); }
-        for (a, b) in [(&mut n.dynamics, to.dynamics), (&mut n.breath, to.breath), (&mut n.husk, to.husk), (&mut n.smooth, to.smooth), (&mut n.air, to.air), (&mut n.threshold, to.threshold), (&mut n.ratio, to.ratio), (&mut n.makeup, to.makeup), (&mut n.warmth, to.warmth), (&mut n.chorus, to.chorus), (&mut n.chorus_rate, to.chorus_rate), (&mut n.room, to.room), (&mut n.room_size, to.room_size), (&mut n.mic_amount, to.mic_amount), (&mut n.noise, to.noise), (&mut n.volume, to.volume)] { go(a, b); }
+        for (o, t) in self.on.iter_mut().zip([to.dynamics_on, to.breath_on, to.smooth_on, to.air_on, to.low_cut_on, to.high_cut_on, to.eq_on, to.matched_on, to.comp_on, to.warmth_on, to.chorus_on, to.room_on, to.mic_on, to.noise_on]) { go(o, t as u8 as f32); }
+        for (a, b) in [(&mut n.dynamics, to.dynamics), (&mut n.breath, to.breath), (&mut n.smooth, to.smooth), (&mut n.air, to.air), (&mut n.threshold, to.threshold), (&mut n.ratio, to.ratio), (&mut n.makeup, to.makeup), (&mut n.warmth, to.warmth), (&mut n.chorus, to.chorus), (&mut n.chorus_rate, to.chorus_rate), (&mut n.room, to.room), (&mut n.room_size, to.room_size), (&mut n.mic_amount, to.mic_amount), (&mut n.noise, to.noise), (&mut n.volume, to.volume)] { go(a, b); }
         n.attack = to.attack; n.release = to.release;
         hz(&mut n.low_cut, to.low_cut.min(1_000.0)); hz(&mut n.high_cut, to.high_cut.clamp(1_000.0, 20_000.0));
         for (q, f) in self.low.iter_mut().zip([0.54, 1.31]) { q.set(Shape::High, n.low_cut, f); }
@@ -162,6 +159,9 @@ impl Rack {
             MicKind::Phone => (-24.0, 420.0, 5.0, 1_400.0, 5.0, 2_400.0, -16.0, 4_200.0),
         };
         let end: f32 = end;
+        // What a microphone does to the voice itself. A tone curve and a hiss next to it leave the voice as spotless as it was. Here:
+        // the bounce off the desk or the shell (samples later, how strong), how soon the capsule overloads, and the noise that rises with the voice.
+        self.wear = match n.mic { MicKind::Studio => (1, 0.0, 0.0, 0.0), MicKind::Dynamic => (31, 0.06, 0.4, 0.004), MicKind::Headset => (19, 0.18, 1.2, 0.014), MicKind::Laptop => (97, 0.36, 2.0, 0.022), MicKind::Phone => (41, 0.2, 2.4, 0.03) };
         self.mic[0].set(Shape::LowShelf(lo * a), lo_hz, 0.7); self.mic[1].set(Shape::Peak(body * a), body_hz, 0.9); self.mic[2].set(Shape::Peak(pres * a), pres_hz, 0.8); self.mic[3].set(Shape::HighShelf(top * a), end * 0.6, 0.7);
         self.mic[4].set(Shape::Low, (20_000f32.ln() + (end.ln() - 20_000f32.ln()) * n.mic_amount).exp(), 0.7);
         for i in 0..6 { self.smooth_cut[i].set(Shape::Peak(self.smooth_gain[i]), SMOOTH_HZ[i], 2.6); }
@@ -171,7 +171,7 @@ impl Rack {
     /// `x` is the converted voice, `dry` your own voice at the same moments, `voiced` one value per 10 ms.
     pub fn run(&mut self, x: &mut [f32], dry: &[f32], voiced: &[f32], to: &Fx) {
         let (fast, slow) = (coef(12.0), coef(60.0)); let glide = 1.0 - (-(STEP as f32) / (0.02 * SR)).exp();
-        let (se, sa, puff) = (coef(6.0), coef(400.0), coef(0.35));
+        let (se, sa) = (coef(6.0), coef(400.0));
         for (i, v) in x.iter_mut().enumerate() {
             if self.tick == 0 { self.update(to, glide); }
             self.tick = (self.tick + 1) % STEP;
@@ -191,14 +191,6 @@ impl Rack {
             self.unvoiced += (uv - self.unvoiced) * fast;
             let hf = pair(&mut self.breath_hp, d);
             if on[1] > 0.0 { let g = self.unvoiced * n.breath * on[1]; s = s * (1.0 - 0.5 * g) + hf * g * 1.4; }
-
-            // Air rushes through the vocal cords in puffs, one per cycle. Steady noise would be heard as a separate hiss, so this
-            // noise follows the voice's own upper half closely enough to pulse along with it.
-            if on[15] > 0.0 {
-                self.husk_env += (pair(&mut self.husk_hp, s).abs() - self.husk_env) * puff;
-                let w = self.rng.unit() * 2.0 - 1.0; let w = husky(&mut self.husk_noise, w);
-                s += w * self.husk_env * 2.2 * n.husk * on[15] * (1.0 - self.unvoiced);
-            }
 
             let c = pair(&mut self.low, s); s += (c - s) * on[4];
 
@@ -265,6 +257,12 @@ impl Rack {
             let hiss = self.rng.unit() * 2.0 - 1.0;
             let hiss = pair(&mut self.noise, hiss);
             if on[13] > 0.0 { s += hiss * lin(-72.0 + 34.0 * n.noise) * on[13]; }
+            let (at, bounce, drive, grit) = self.wear; let a = n.mic_amount * on[12]; self.desk.push(s); self.worn += (s.abs() - self.worn) * fast;
+            if a > 0.0 {
+                s += self.desk.get(at) * bounce * a;
+                let (dr, off) = (1.0 + drive * a, 0.1 * drive * a); let bend = off.tanh(); s = ((s * dr + off).tanh() - bend) / (dr * (1.0 - bend * bend));
+                let w = self.rng.unit() * 2.0 - 1.0; s += pair(&mut self.grit, w) * self.worn * grit * 8.0 * a;
+            }
             for b in &mut self.mic[..4] { s = b.run(s); }
             let c = self.mic[4].run(s); s += (c - s) * on[12];
             let c = pair(&mut self.high, s); s += (c - s) * on[5];
@@ -289,8 +287,8 @@ mod tests {
     #[test]
     fn switches_do_not_click() {
         let x = tone(220.0, 96_000, 0.25);
-        let quiet = Fx { dynamics_on: false, smooth_on: false, comp_on: false, low_cut_on: false, husk_on: false, ..Fx::default() };
-        let mut loud = all_on(); loud.noise_on = false; loud.air_on = false; loud.husk_on = false;
+        let quiet = Fx { dynamics_on: false, smooth_on: false, comp_on: false, low_cut_on: false, room_on: false, ..Fx::default() };
+        let mut loud = all_on(); loud.noise_on = false; loud.air_on = false;
         let mut r = Rack::new(); let mut y = x.clone();
         for (i, b) in y.chunks_mut(960).enumerate() { r.run(b, &x[i * 960..(i + 1) * 960], &[1.0, 1.0], if (i / 20) % 2 == 0 { &quiet } else { &loud }); }
         let jump = y[48_000..].windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max);
@@ -309,7 +307,7 @@ mod tests {
     #[test]
     fn off_means_off() {
         let x = tone(1_000.0, 96_000, 0.25);
-        let off = Fx { dynamics_on: false, smooth_on: false, comp_on: false, low_cut_on: false, matched_on: false, husk_on: false, ..Fx::default() };
+        let off = Fx { dynamics_on: false, smooth_on: false, comp_on: false, low_cut_on: false, matched_on: false, room_on: false, ..Fx::default() };
         let mut r = Rack::new(); let mut y = x.clone(); let one = [1.0, 1.0];
         for b in y.chunks_mut(960) { r.run(b, &[0.0; 960], &one, &off); }
         let p = |v: &[f32]| (v.iter().map(|a| a * a).sum::<f32>() / v.len() as f32).sqrt();

@@ -20,6 +20,6 @@ fn start() -> anyhow::Result<()> {
 }
 fn single() -> Option<windows::Win32::Foundation::HANDLE> {
     use windows::{Win32::{Foundation::{ERROR_ALREADY_EXISTS, GetLastError}, System::Threading::CreateMutexW}, core::w};
-    if std::env::var_os("MYNAH_DATA").is_some() { return Some(Default::default()); }
-    unsafe { let h = CreateMutexW(None, false, w!("Local\\Mynah")).ok()?; (GetLastError() != ERROR_ALREADY_EXISTS).then_some(h) }
+    // The setup waits for this too, see tools/setup.iss. Tests may run next to an open Mynah.
+    unsafe { let h = CreateMutexW(None, false, w!("Local\\Mynah")).ok()?; (GetLastError() != ERROR_ALREADY_EXISTS || std::env::var_os("MYNAH_DATA").is_some()).then_some(h) }
 }

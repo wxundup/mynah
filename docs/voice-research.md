@@ -37,22 +37,25 @@ None of this is part of the voice, but people have heard it in every call they e
 ## What gives an AI voice away
 
 1. **Beats that are too regular.** RVC measures pitch 100 times a second and draws a smooth line through it, while a throat changes 100 to 300 times a second. The part that turns this into sound, a HiFi-GAN decoder, adds errors of its own: 51 cents, half a semitone, in [one comparison](https://arxiv.org/pdf/2110.10139).
-2. **Missing or steady breath.** Mynah's test voice had 2.3 dB less noise between 3 and 6 kHz than a recorded person.
+2. **Added noise.** Mynah's test voice had 2.3 dB less noise between 3 and 6 kHz than a recorded person, and an earlier version added noise to make up for it. That was a mistake. People who heard it called the voice grainy, and the measurements further down agree with them.
 3. **Metallic ringing.** Decoders of this family fold high overtones back down when they upsample ([Avocodo](https://arxiv.org/pdf/2206.13404)). Later designs reduce it ([FA-GAN](https://arxiv.org/pdf/2407.04575), [SiFi-GAN](https://arxiv.org/pdf/2210.15533)).
 4. **It has never heard you.** This is the big one. During training a voice model only rebuilds its own recordings. In use it hears a stranger, and the features it listens to still carry traces of who is speaking ([ContentVec](https://arxiv.org/pdf/2204.09224)). It meets combinations it never learned and blurs between guesses. Research systems close the gap by training on sounds that were changed to be somebody else's ([NANSY](https://arxiv.org/pdf/2110.14513), [SelfVC](https://arxiv.org/pdf/2310.09653), [Seed-VC](https://arxiv.org/pdf/2411.09943)). [kNN-VC](https://arxiv.org/pdf/2305.18975) shows that swapping every sound for the nearest one from another person keeps the words intact.
 5. **AI speech in the training data.** If a voice was made from generated speech, that sound is baked in, and nothing after it can take it out.
 6. **Perfect silence** between words, and no breathing.
+7. **Melody and rhythm.** In a Max Planck study, tone of voice and intonation were what listeners went by ([Wester and Larrouy-Maestri 2026](https://www.mpg.de/26530630/human-or-machine)). In [another test](https://arxiv.org/abs/2512.09221v1) 54 listeners told real from generated speech with 59 percent accuracy, and named intonation, rhythm, fluency, pauses, breathing and laughter as their clues. A voice changer gets all of these from you, as long as it does not flatten them. The Melody setting should stay near 100 percent.
+8. **Fillers the voice never learned.** Voices are trained on read sentences, which have hardly any "um", "uh" or "mmm". A voice that has never heard a hum turns it into a vowel.
 
 ## What Mynah does
 
 | Cause | Answer | Where |
 | --- | --- | --- |
 | Regular beats | Measures your pitch every millisecond, removes the slow melody, and puts what is left on the new voice. On the Sound page: Throat wobble | `src/micro.rs` |
-| Missing breath | Adds noise above 2 kHz that swells with each cycle of the new voice: Breath in the voice | `src/fx.rs` |
+| Pitch that starts or ends an octave off | Looks at the whole word and at your usual pitch, and follows the beat to the very edge of the sound. Bends and bumps in your pitch stay | `src/edges.rs` |
+| Music, noise and hums turned into voices | Takes your voice out of the microphone, converts only that, and puts the rest back underneath | `src/split.rs` |
 | A stretched melody pulls a scale out of tune | Notices held notes and keeps every step its size | `src/melody.rs` |
 | Never heard you | Fits the voice to you, described below: Fit to me | `tools/train.py` |
 | Metallic ringing | Turns ringing down as it appears: Soften whistles | `src/fx.rs` |
-| No breathing, no room | Your own S, T and breaths, plus microphone, room and noise | `src/fx.rs` |
+| No breathing, no room | Your own S, T and breaths, plus microphone, room and noise. The microphones also bounce, overload and rustle with the voice, because a tone curve alone leaves it spotless | `src/fx.rs` |
 
 ### How the fitting works
 
@@ -92,17 +95,69 @@ All rows convert the same 32 sentences of a male speaker (CMU ARCTIC `bdl`) to t
 | Two recordings the voice was made from | 4.49 | 0.83 | -9.6 dB | 1.4 % | |
 | Mynah before this work | 4.36 | 0.78 | -8.0 dB | 1.8 % | 3.0 % |
 | + throat wobble | 4.31 | 0.76 | | 2.1 % | 3.0 % |
-| + breath in the voice (what Mynah uses now) | 4.29 | 0.76 | -6.0 dB | 2.1 % | 2.6 % |
+| + breath in the voice (taken out since) | 4.29 | 0.76 | -6.0 dB | 2.1 % | 2.6 % |
 | Fitted with Fit to me, two minutes | 4.32 | 0.75 | -6.1 dB | 2.1 % | 3.8 % |
 | Fitted, four minutes | 4.32 | 0.75 | -6.1 dB | 2.2 % | 4.2 % |
 
 What this does and does not show:
 
-- Breath moved about four fifths of the way to the real person, and beat-to-beat change about two fifths. Those are the two things that were measurably missing.
+- Beat-to-beat change moved about two fifths of the way to the real person. Breath moved four fifths, but this score did not notice what that cost. See the next section.
 - The naturalness score cannot tell any of it apart from a real person, who scores 4.32 himself. It has run out of room, so only ears can judge from here.
 - **Fitting made no difference these scores can see**, compared with the unfitted voice at its normal settings. With the index lookup turned off it went from 4.25 to 4.30 and from 0.73 to 0.74, which is within the noise. A version trained without any recording of the speaker did as well as one with. A second speaker showed the same. Whether you can hear it on your own voice is an open question, which is why the page has a Before button.
 
+## What made it grainy
+
+A second listener model, [NISQA](https://github.com/gabrielmittag/NISQA), hears noise that UTMOS ignores. It scored 30 seconds of one person's reading, converted to a voice trained on a real speaker:
+
+| | Overall, 1 to 5 |
+| --- | --- |
+| The person's own microphone | 4.72 |
+| The voice's own recordings | 4.88 |
+| Mynah with its old default effects | 3.94 |
+| The same without the added breath | 4.69 |
+| Without any effect | 4.63 |
+| Without any effect, whole file at once, no time limit | 4.67 |
+
+On the BrattyWarm voice, taking the added breath out moved the score from 2.78 to 3.61. No other effect mattered by itself. The effect is gone.
+
+The last row answers whether a faster graphics card would help. It converts everything at once with all the time in the world, and gains 0.04, which is nothing. **More computing does not make this kind of voice better.** What does: hearing 60 ms ahead (4.80 against 4.52 with 20 ms, at another pitch setting), and better recordings to train on.
+
+## Teaching a voice to hum
+
+A voice trained on read sentences had heard one "um" and three "uh" in an hour of speech, and turned most hums into a vowel. It was trained for ten more rounds on 62 minutes of the same speaker's real conversations, cut-out hums, and half of the reading. Then *Fit to me* was run with one person's reading and one recording of their fillers. The other recording of fillers was kept out of it.
+
+| Hums that stay hums | Before | After conversations | After Fit to me |
+| --- | --- | --- | --- |
+| The speaker's own, never heard in training | 65 % | 96 % | 95 % |
+| The user's, recording kept out | 24 % | 47 % | 67 % |
+| Distance from the speaker's real sound | 6.1 dB | 4.1 dB | 4.4 dB |
+| Words wrong, two test speakers | 6.4 and 2.6 % | 3.8 and 1.9 % | 3.4 and 2.6 % |
+| NISQA, the user's reading | 4.72 | 4.62 | 4.59 |
+| NISQA, the user's fillers kept out | 4.66 | 4.47 | 4.28 |
+
+It costs a little general sound quality, most of all in recordings made only of fillers. Ten more rounds after that changed nothing for the better, nor did averaging several versions. Putting the old decoder back restored some of the quality but lost the hums, so that is where humming is learned.
+
+## Your voice and everything else
+
+Mynah uses [hush](https://github.com/Allenmylath/Hush-vani), a small network under the Apache licence, to decide which part of the sound is you. It works at 16 kHz and costs about 0.2 ms of processor time per 10 ms. Mynah uses only its decision. What reaches the others is cut out of the original 48 kHz sound, and while you are quiet the original passes through bit for bit. This adds 12 ms.
+
+It has two habits that had to be worked around. It takes loud sounds for noise, so Mynah feeds it a steady level. And it lets go of a held "mmm" after half a second, so Mynah keeps following the beat of your vocal cords for as long as it lasts. Before that, 28 percent of the moments in one recording full of hums let the real voice through. Now it is 1 percent.
+
+Words a speech recogniser got wrong in a 265 word test, converted:
+
+| In the microphone | Everything converted | Only the voice |
+| --- | --- | --- |
+| Just the voice | 3.8 % | 2.6 % |
+| Music | 12.1 % | 5.7 % |
+| Noise | 6.4 % | 7.5 % |
+| Another man talking | 51.3 % | 15.1 % |
+| Tones | 4.9 % | 2.6 % |
+
+Untouched while you are quiet: all of the music and noise, 82 percent of the tones, but only 19 percent of the other person. While you talk, sounds underneath are only roughly kept, with small holes where your voice was taken out.
+
 ## What this does not solve
+
+- **Other people close to your microphone.** Mynah knows a voice from a noise, but not your voice from somebody else's. When you are quiet and they are loud, they get converted.
 
 - **The decoder.** The voice still comes out of a HiFi-GAN decoder with about 22 cents of pitch error. Replacing that decoder would be the next real gain, and would mean training every voice again.
 - **The recordings set the ceiling.** The BrattyWarm voice used for these tests was trained on generated speech (Qwen3-TTS), so part of the AI sound is what it learned. A voice trained on a consenting person's real recordings should do better than any setting can.

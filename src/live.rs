@@ -1,12 +1,18 @@
 //! The running voice changer. Four threads that never wait for each other: the microphone, the voice, and up to two outputs.
 //! A fifth loads voices, so the current one keeps talking until the next is ready.
-use crate::{audio::{self, Capture, Devices, Playback, SR}, convert::*, drift::Drift, fx::{Fx, Rack, db, lin}, gpu, input::{FRAME, Input}, likeness::{self, Matched, Profile}, setup::{Embedder, Nets, Paths, is_ready, prepare}, voice, wav::Down3};
+use crate::{audio::{self, Capture, Devices, Playback, SR}, convert::*, drift::Drift, fx::{Fx, Rack, db, lin}, gpu, input::{FRAME, Input}, likeness::{self, Matched, Profile}, nvidia, setup::{Embedder, Nets, Paths, is_ready, prepare}, split::{Split, VOICE_LAG}, voice, wav::Down3};
 use anyhow::{Result, anyhow};
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed}, mpsc}, thread::{self, JoinHandle, Thread}, time::{Duration, Instant}};
+
+/// What happens to everything in the microphone that is not you.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Around { /// Passed on as it was.
+    #[default] Keep, Remove, /// Not told apart from you, so it is changed along with you.
+    Change }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,18 +21,19 @@ pub struct Settings {
     pub input: String, pub output: String, pub monitor: String,
     pub monitor_on: bool, pub monitor_db: f32, pub exclusive: bool,
     pub timing: Timing, pub pitch_model: PitchModel, pub embedder: Embedder,
-    pub voice: String, pub gain: f32, pub denoise: bool, pub sensitivity: f32,
+    pub voice: String, pub gain: f32, pub around: Around, pub sensitivity: f32,
     pub on: bool, pub muted: bool, pub bypass: bool,
     #[serde(skip)] pub tune: Tune, #[serde(skip)] pub fx: Fx,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { input: String::new(), output: String::new(), monitor: String::new(), monitor_on: false, monitor_db: -6.0, exclusive: false, timing: Timing { block_ms: 20, look_ms: 20.0, fade_ms: 10.0 }, pitch_model: PitchModel::Rmvpe, embedder: Embedder::ContentVec, voice: String::new(), gain: 0.0, denoise: false, sensitivity: 0.5, on: true, muted: false, bypass: false, tune: Tune::default(), fx: Fx::default() }
+        Self { input: String::new(), output: String::new(), monitor: String::new(), monitor_on: false, monitor_db: -6.0, exclusive: false, timing: Timing { block_ms: 20, look_ms: 20.0, fade_ms: 10.0 }, pitch_model: PitchModel::Rmvpe, embedder: Embedder::ContentVec, voice: String::new(), gain: 0.0, around: Around::Keep, sensitivity: 0.5, on: true, muted: false, bypass: false, tune: Tune::default(), fx: Fx::default() }
     }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
-pub enum State { #[default] NoVoice, Preparing(usize, usize), Loading, Ready, Failed(String) }
+pub enum State { #[default] NoVoice, /// Downloading NVIDIA's files: bytes so far and in all.
+    Fetching(u64, u64), Preparing(usize, usize), Loading, Ready, Failed(String) }
 
 /// A number the interface may read at any time.
 #[derive(Default)]
@@ -65,11 +72,18 @@ pub struct Shared {
     recorder: Mutex<Option<mpsc::Sender<Vec<f32>>>>, pub recording: AtomicBool, reload: AtomicBool, quit: AtomicBool,
 }
 impl Shared {
+    fn new(settings: Settings, devices: Devices) -> Self {
+        Self {
+            settings: ArcSwap::from_pointee(settings), devices: ArcSwap::from_pointee(devices), state: Default::default(), meters: Default::default(), scope: Default::default(),
+            input_error: Default::default(), output_error: Default::default(), monitor_error: Default::default(), tape: ArcSwap::from_pointee(None), tape_at: Default::default(), tape_on: Default::default(), tape_loop: Default::default(),
+            heard: Default::default(), reading: Default::default(), matching: Default::default(), matched: Default::default(), want_match: Default::default(), recorder: Default::default(), recording: Default::default(), reload: Default::default(), quit: Default::default(),
+        }
+    }
     /// From your mouth to the other app's microphone, in ms, from the numbers each part reports.
     pub fn delay_ms(&self) -> f32 {
         let s = self.settings.load(); let m = &self.meters;
         let voice = if s.bypass { s.timing.block_ms as f32 } else { s.timing.block_ms as f32 + s.timing.look_ms + s.timing.fade_ms + m.gpu_ms.get() + 1.0 };
-        m.mic_ms.get() + voice + m.wait_ms.get() + m.device_ms.get() + if s.denoise { 10.0 } else { 0.0 }
+        m.mic_ms.get() + voice + m.wait_ms.get() + m.device_ms.get() + if s.around != Around::Change { VOICE_LAG as f32 / 48.0 } else { 0.0 }
     }
     pub fn heard_seconds(&self) -> f32 { self.heard.lock().len() as f32 / SR as f32 }
     fn quitting(&self) -> bool { self.quit.load(Relaxed) }
@@ -79,11 +93,7 @@ pub struct Live { pub shared: Arc<Shared>, threads: Vec<JoinHandle<()>> }
 impl Live {
     pub fn start(paths: Paths, settings: Settings) -> Self {
         boost();
-        let shared = Arc::new(Shared {
-            settings: ArcSwap::from_pointee(settings), devices: ArcSwap::from_pointee(audio::list().unwrap_or_default()), state: Default::default(), meters: Default::default(), scope: Default::default(),
-            input_error: Default::default(), output_error: Default::default(), monitor_error: Default::default(), tape: ArcSwap::from_pointee(None), tape_at: Default::default(), tape_on: Default::default(), tape_loop: Default::default(),
-            heard: Default::default(), reading: Default::default(), matching: Default::default(), matched: Default::default(), want_match: Default::default(), recorder: Default::default(), recording: Default::default(), reload: Default::default(), quit: Default::default(),
-        });
+        let shared = Arc::new(Shared::new(settings, audio::list().unwrap_or_default()));
         let (mic_tx, mic_rx) = RingBuffer::new(SR as usize);
         let (out_tx, out_rx) = RingBuffer::new(SR as usize); let (mon_tx, mon_rx) = RingBuffer::new(SR as usize);
         let (next_tx, next_rx) = mpsc::channel(); let (old_tx, old_rx) = mpsc::channel();
@@ -206,6 +216,8 @@ fn loader(s: &Shared, paths: &Paths, next: mpsc::Sender<Option<Converter>>, old:
             thread::sleep(Duration::from_millis(15)); continue;
         }
         have = Some(want.clone());
+        // On a new PC, or after a new graphics card. It starts before there is a voice, because it is the longest wait.
+        if let Err(e) = nvidia::fetch(paths, &|a, b| { *s.state.lock() = State::Fetching(a, b); !s.quitting() }) { let _ = next.send(None); *s.state.lock() = State::Failed(format!("{e:#}")); continue; }
         let Some(v) = voice::list(paths).into_iter().find(|v| v.id == want.0) else { let _ = next.send(None); *s.state.lock() = State::NoVoice; continue };
         let r = (|| -> Result<Converter> {
             gpu::init(&paths.runtime)?;
@@ -240,14 +252,14 @@ impl Eye {
         })
     }
 }
-struct Engine {
+pub struct Engine {
     eye: Eye, s: Arc<Shared>, mic: Consumer<f32>, out: Producer<f32>, monitor: Producer<f32>, next: mpsc::Receiver<Option<Converter>>, old: mpsc::Sender<Converter>,
-    voice: Option<Converter>, input: Input, rack: Rack, down: Down3, x: Vec<f32>, low: Vec<f32>, dry: Vec<f32>, low_past: Vec<f32>, dry_past: Vec<f32>, wet: Vec<f32>, zeros: Vec<f32>,
+    voice: Option<Converter>, split: Split, around: Around, mine: Vec<f32>, rest: Vec<f32>, input: Input, rack: Rack, down: Down3, x: Vec<f32>, low: Vec<f32>, dry: Vec<f32>, low_past: Vec<f32>, dry_past: Vec<f32>, wet: Vec<f32>, zeros: Vec<f32>,
     speaking: bool, by: f32, quiet: f32, center: f32, worst: f32, awake: usize, tail: Vec<f32>,
 }
 impl Engine {
     fn new(s: Arc<Shared>, mic: Consumer<f32>, out: Producer<f32>, monitor: Producer<f32>, next: mpsc::Receiver<Option<Converter>>, old: mpsc::Sender<Converter>) -> Self {
-        Self { eye: Eye::new(), s, mic, out, monitor, next, old, voice: None, input: Input::new(), rack: Rack::new(), down: Down3::default(), x: vec![], low: vec![], dry: vec![], low_past: vec![], dry_past: vec![], wet: vec![], zeros: vec![], speaking: false, by: 0.0, quiet: 0.0, center: 0.0, worst: 0.0, awake: 0, tail: vec![] }
+        Self { eye: Eye::new(), s, mic, out, monitor, next, old, voice: None, split: Split::new().expect("the separation network is part of the program"), around: Around::Keep, mine: vec![], rest: vec![], input: Input::new(), rack: Rack::new(), down: Down3::default(), x: vec![], low: vec![], dry: vec![], low_past: vec![], dry_past: vec![], wet: vec![], zeros: vec![], speaking: false, by: 0.0, quiet: 0.0, center: 0.0, worst: 0.0, awake: 0, tail: vec![] }
     }
     fn run(mut self) {
         audio::audio_thread();
@@ -269,6 +281,20 @@ impl Engine {
         }
     }
 
+    /// A whole file through exactly what a microphone goes through, faster than real time and without any device.
+    pub fn file(paths: &Paths, c: Settings, sound: &[f32]) -> Result<(Vec<f32>, Vec<(f32, f32)>)> {
+        let v = voice::list(paths).into_iter().find(|v| v.id == c.voice || v.name == c.voice).ok_or_else(|| anyhow!("no voice called {}", c.voice))?;
+        gpu::init(&paths.runtime)?; prepare(paths, v.rate, c.pitch_model, c.embedder, &|_, _| {})?;
+        let mut k = Converter::new(Nets::load(paths, &v, c.pitch_model, c.embedder)?, &v, c.timing)?; k.warm(&c.tune)?;
+        let shared = Arc::new(Shared::new(c.clone(), Devices::default())); let ((_, mic), (out, _o), (mon, _m)) = (RingBuffer::new(1), RingBuffer::new(1), RingBuffer::new(1)); let ((_a, next), (old, _b)) = (mpsc::channel(), mpsc::channel());
+        let mut e = Engine::new(shared.clone(), mic, out, mon, next, old); e.voice = Some(k); *shared.state.lock() = State::Ready;
+        let n = c.timing.block_ms as usize * 48; let lag = Self::lag(&c); let (mut all, mut pitch) = (vec![], vec![]); e.around = c.around;
+        for i in (0..sound.len() + lag).step_by(n) { e.x.clear(); e.x.extend((i..i + n).map(|j| sound.get(j).copied().unwrap_or(0.0))); e.block(&c, n); all.extend_from_slice(&e.wet); if e.speaking && let Some(v) = &e.voice { pitch.extend(v.pitches()); } else { pitch.resize(pitch.len() + n / FRAME, (0.0, 0.0)); } if let State::Failed(m) = &*shared.state.lock() { return Err(anyhow!("{m}")); } }
+        Ok((all[lag..lag + sound.len()].to_vec(), pitch[(lag / FRAME).min(pitch.len())..].to_vec()))
+    }
+    /// Samples between the microphone and the finished sound, without waiting for a block to fill.
+    fn lag(c: &Settings) -> usize { ((c.timing.look_ms + c.timing.fade_ms + 5.0) * 48.0) as usize + 48 + if c.around == Around::Change { 0 } else { VOICE_LAG } }
+
     fn block(&mut self, c: &Settings, n: usize) {
         let s = self.s.clone();
         self.zeros.resize(n, 0.0);
@@ -277,15 +303,23 @@ impl Engine {
             for (i, v) in self.x.iter_mut().enumerate() { *v = t.sound.get(at + i).copied().unwrap_or(0.0); }
             if at + n < t.sound.len() { let _ = s.tape_at.compare_exchange(at, at + n, Relaxed, Relaxed); } else { s.tape_at.store(0, Relaxed); if !s.tape_loop.load(Relaxed) { s.tape_on.store(false, Relaxed); } }
         }
+        // `x` becomes your voice alone, `mine` stays the microphone as it is, at the same moments.
+        let apart = c.around != Around::Change;
+        if c.around != self.around { if let Some(v) = &mut self.voice { let t = v.pause(); if self.speaking { self.tail = t; } self.speaking = false; } if !apart || self.around == Around::Change { self.split = Split::new().expect("it loaded before"); } self.around = c.around; }
+        self.mine.clear(); self.mine.extend_from_slice(&self.x);
         let mut open = false;
-        for f in self.x.chunks_exact_mut(FRAME) { self.input.run(f, c.gain, c.denoise, c.sensitivity); open |= self.input.open; }
+        for (f, m) in self.x.chunks_exact_mut(FRAME).zip(self.mine.chunks_exact_mut(FRAME)) {
+            if apart { self.split.run(f); self.split.raw(VOICE_LAG, m); }
+            self.input.run(f, c.gain, c.sensitivity); open |= self.input.open;
+            if self.input.gain != 1.0 { for v in m { *v = (*v * self.input.gain).clamp(-1.0, 1.0); } }
+        }
         s.meters.input.set(db(rms(&self.x))); s.meters.speech.set(self.input.speech); s.meters.talking.store(open, Relaxed);
         self.down.run(&self.x, &mut self.low, &mut self.dry);
         self.low_past.extend_from_slice(&self.low); self.dry_past.extend_from_slice(&self.dry);
         let keep = n + RUN_UP * 960;
         if self.dry_past.len() > keep { let d = self.dry_past.len() - keep; self.dry_past.drain(..d); self.low_past.drain(..d / 3); }
-        if open && !c.muted { let mut h = s.heard.lock(); h.extend(&self.x); let d = h.len().saturating_sub(HEARD); h.drain(..d); }
-        if open && !s.tape_on.load(Relaxed) && let Some(r) = &mut *s.reading.lock() && r.len() < 20 * 60 * SR as usize { r.extend(&self.x); }
+        if open && !c.muted { let mut h = s.heard.lock(); h.extend(&self.mine); let d = h.len().saturating_sub(HEARD); h.drain(..d); }
+        if open && !s.tape_on.load(Relaxed) && let Some(r) = &mut *s.reading.lock() && r.len() < 20 * 60 * SR as usize { r.extend(&self.mine); }
 
         let frames = n / FRAME; let mut marks = [Moment::default(); 32];
         self.wet.clear();
@@ -327,7 +361,12 @@ impl Engine {
 
         // Your real voice only ever goes out when you ask for it, never because something failed.
         let (by, quiet) = (c.bypass as u8 as f32, c.muted as u8 as f32);
-        for (w, x) in self.wet.iter_mut().zip(&self.x) {
+        // Everything around you, held back until your converted voice for the same moment is there. At the fastest setting it is 14 ms late.
+        // Without a working voice it stays silent, because a trace of the real you can be left in it.
+        self.rest.resize(n, 0.0);
+        if c.around == Around::Keep && self.voice.is_some() { self.split.rest(Self::lag(c), &mut self.rest); } else { self.rest.fill(0.0); }
+        for ((w, x), r) in self.wet.iter_mut().zip(&self.mine).zip(&self.rest) {
+            if *r != 0.0 { *w = (*w + r * self.input.gain).clamp(-1.0, 1.0); }
             self.by += (by - self.by).clamp(-1.0 / 480.0, 1.0 / 480.0); self.quiet += (quiet - self.quiet).clamp(-1.0 / 480.0, 1.0 / 480.0);
             *w = (*w * (1.0 - self.by) + *x * self.by) * (1.0 - self.quiet);
         }
@@ -344,3 +383,18 @@ impl Engine {
     }
 }
 fn rms(x: &[f32]) -> f32 { (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Without a working voice nothing of the microphone may go out, not even the background, which can hold a trace of you.
+    #[test]
+    fn no_voice_means_silence() {
+        for around in [Around::Keep, Around::Remove, Around::Change] {
+            let c = Settings { around, ..Settings::default() }; let n = c.timing.block_ms as usize * 48; let shared = Arc::new(Shared::new(c.clone(), Devices::default()));
+            let ((_, mic), (out, _o), (mon, _m)) = (RingBuffer::new(1), RingBuffer::new(1), RingBuffer::new(1)); let ((_a, next), (old, _b)) = (mpsc::channel(), mpsc::channel());
+            let mut e = Engine::new(shared, mic, out, mon, next, old); e.around = around;
+            for i in 0..100 { e.x.clear(); e.x.extend((i * n..(i + 1) * n).map(|j| (j as f32 * 0.02).sin() * 0.2 + (j as f32 * 0.13).sin() * 0.1)); e.block(&c, n); assert!(e.wet.iter().all(|v| *v == 0.0), "{around:?}, block {i}"); }
+        }
+    }
+}

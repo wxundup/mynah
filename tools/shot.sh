@@ -1,5 +1,6 @@
 #!/bin/bash
 # shot.sh NAME SECONDS "SCRIPT" [WxH]: runs the app on test data and saves tools/out/NAME.png
+# Build first with: cargo build --profile quick --features inspect
 cd "$(dirname "$0")/.."; export MYNAH_DATA="${DATA:-D:/Repos/mynah/tools/out/data}"
 # Never on a real microphone: an empty config would open the default one.
 grep -q '"input": "none"' "$MYNAH_DATA/config.json" || { echo "refusing: $MYNAH_DATA/config.json must name the microphone \"none\""; exit 1; }

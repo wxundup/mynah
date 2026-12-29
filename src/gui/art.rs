@@ -46,7 +46,7 @@ impl Art {
 fn grain(i: usize) -> f32 { let mut h = (i as u32).wrapping_mul(0x9E37_79B1) ^ 0x5bd1_e995; h ^= h >> 15; h = h.wrapping_mul(0x85eb_ca6b); h ^= h >> 13; (h & 0xffff) as f32 / 32_768.0 - 1.0 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Pic { Loudness, Soften, Even, Warmth, Sparkle, Wobble, Husk, Breath, Mic(f32, f32), Room(f32), Double, Hiss }
+pub enum Pic { Loudness, Soften, Even, Warmth, Sparkle, Wobble, Breath, Mic(f32, f32), Room(f32), Double, Hiss }
 /// A small drawing of what an effect does: grey is the sound before, colour is the sound after. `a` is how strong it is set.
 pub fn picture(p: &Painter, r: Rect, k: Pic, a: f32, tint: Color32) {
     let p = p.with_clip_rect(r.expand(1.0)); let (mid, h) = (r.center().y, r.height() * 0.46); let n = r.width() as usize;
@@ -61,7 +61,6 @@ pub fn picture(p: &Painter, r: Rect, k: Pic, a: f32, tint: Color32) {
         Pic::Sparkle => { let s = |i: usize| if i < 11 { 0.85 * (-(i as f32) / 8.0).exp() + 0.08 } else { 0.0 }; bars(&s, &|i| if i < 11 { s(i) } else { a * 0.34 * (1.0 - (i - 11) as f32 * 0.13) }); }
         Pic::Warmth => { p.line(curve(&|x, _| 0.9 * (TAU * x * 2.5).sin()), old); let d = 1.0 + 4.0 * a; p.line(curve(&|x, _| 0.9 * ((TAU * x * 2.5).sin() * d).tanh() / d.tanh()), new); }
         Pic::Wobble => { p.line(curve(&|x, _| 0.85 * (TAU * x * 6.0).sin()), old); p.line(curve(&|x, _| (0.85 - 0.25 * a * (x * 23.0).sin().powi(2)) * (TAU * (x * 6.0 + 0.16 * a * (x * 17.0).sin())).sin()), new); }
-        Pic::Husk => { p.line(curve(&|x, _| 0.7 * (TAU * x * 4.0).sin()), old); p.line(curve(&|x, i| { let s = (TAU * x * 4.0).sin(); 0.7 * s + grain(i) * 0.5 * a * s.max(0.0).powi(2) }), new); }
         Pic::Breath => { p.line(curve(&|x, _| two(x, 0.8, 0.8)), old); p.line(curve(&|x, i| two(x, 0.8, 0.8) + grain(i) * a * 0.75 * bump(x, 0.5, 0.075)), new); }
         Pic::Mic(lo, hi) => { let f = |x: f32, a: f32| 0.55 - 1.5 * a * (((lo - x) / 0.25).max(0.0).powi(2) + ((x - hi) / 0.2).max(0.0).powi(2)).min(1.2) + 0.35 * a * bump(x, hi - 0.12, 0.1); p.line(curve(&|x, _| f(x, 0.0)), old); p.line(curve(&|x, _| f(x, a)), new); }
         Pic::Room(size) => { let gap = 0.07 + 0.09 * size; for i in (0..10).rev() { let x = r.left() + (0.07 + i as f32 * gap) * r.width(); if x > r.right() - 2.0 { continue; } let v = if i == 0 { 0.95 } else { (0.25 + 0.65 * a) * (0.55 + 0.33 * size).powi(i) }; p.line_segment([pos2(x, mid - v * h), pos2(x, mid + v * h)], Stroke::new(3.0, if i == 0 { TRACK } else { tint })); } }

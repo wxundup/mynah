@@ -19,6 +19,7 @@ impl Default for Down3 {
     }
 }
 impl Down3 {
+    pub fn taps(&self) -> &[f32] { &self.taps }
     pub fn run(&mut self, x: &[f32], low: &mut Vec<f32>, dry: &mut Vec<f32>) {
         debug_assert!(x.len().is_multiple_of(3));
         self.hist.extend_from_slice(x);

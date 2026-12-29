@@ -13,8 +13,10 @@ impl Default for Sound { fn default() -> Self { Self { tune: Tune { center: 0.0,
 #[serde(default)]
 pub struct Config { pub settings: Settings, pub key_mute: u16, pub key_bypass: u16, pub presets: Vec<(String, Fx)>, /// Your usual pitch in Hz, once Mynah has heard you.
     pub pitch: f32, /// Where the recordings of each voice are, by voice.
-    pub recordings: Vec<(String, PathBuf)> }
-impl Default for Config { fn default() -> Self { Self { settings: Settings::default(), key_mute: 0, key_bypass: 0, presets: vec![], pitch: 0.0, recordings: vec![] } } }
+    pub recordings: Vec<(String, PathBuf)>, /// Whether Mynah asks for a newer version by itself.
+    pub updates: bool, /// The version that ran last, to say so after an update.
+    pub version: String }
+impl Default for Config { fn default() -> Self { Self { settings: Settings::default(), key_mute: 0, key_bypass: 0, presets: vec![], pitch: 0.0, recordings: vec![], updates: true, version: String::new() } } }
 
 fn read<T: DeserializeOwned>(p: &Path) -> Option<T> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() }
 fn write<T: Serialize>(p: &Path, v: &T) { if let Ok(b) = serde_json::to_vec_pretty(v) { let _ = voice::write(p, &b); } }
@@ -32,9 +34,10 @@ pub fn presets() -> Vec<(&'static str, Fx)> {
     let d = Fx::default(); let b = |hz, gain, q| Band { hz, gain, q };
     vec![
         ("Natural", d.clone()),
-        ("Untouched", Fx { husk_on: false, dynamics_on: false, smooth_on: false, comp_on: false, matched_on: false, low_cut_on: false, ..d.clone() }),
+        ("Untouched", Fx { dynamics_on: false, smooth_on: false, comp_on: false, matched_on: false, low_cut_on: false, room_on: false, ..d.clone() }),
         ("Close and warm", Fx { warmth_on: true, warmth: 0.3, eq_on: true, eq: [b(160.0, 2.5, 0.7), b(420.0, -2.0, 0.9), b(3_200.0, 1.0, 0.8), b(9_000.0, 2.0, 0.6)], threshold: -24.0, ratio: 3.0, air_on: true, air: 0.3, breath_on: true, breath: 0.25, ..d.clone() }),
         ("Real room", Fx { mic_on: true, mic: MicKind::Dynamic, mic_amount: 0.4, room_on: true, room: 0.16, room_size: 0.18, noise_on: true, noise: 0.3, breath_on: true, breath: 0.35, ..d.clone() }),
+        ("Everyday call", Fx { mic_on: true, mic: MicKind::Headset, mic_amount: 0.35, room: 0.12, room_size: 0.12, noise_on: true, noise: 0.2, breath_on: true, breath: 0.35, ..d.clone() }),
         ("Gaming headset", Fx { mic_on: true, mic: MicKind::Headset, mic_amount: 0.8, noise_on: true, noise: 0.45, warmth_on: true, warmth: 0.2, breath_on: true, breath: 0.4, ..d.clone() }),
         ("Cheap laptop", Fx { mic_on: true, mic: MicKind::Laptop, mic_amount: 0.85, room_on: true, room: 0.3, room_size: 0.35, noise_on: true, noise: 0.6, ..d.clone() }),
         ("Phone call", Fx { mic_on: true, mic: MicKind::Phone, mic_amount: 1.0, warmth_on: true, warmth: 0.35, ..d.clone() }),

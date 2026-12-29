@@ -83,17 +83,25 @@ extern "C" {
 
 char const* mg_error() { return g_err.c_str(); }
 
-// 0 ok, 1 error, 2 no usable NVIDIA GPU
-int mg_init(char const* dll_dir) {
+// Opens the graphics card. Needs only the driver. 0 ok, 1 error, 2 no usable NVIDIA GPU
+int mg_open() {
     if (g_ctx) return cu(cuCtxSetCurrent(g_ctx), "Selecting the GPU");
     HMODULE drv = LoadLibraryW(L"nvcuda.dll");
-    if (!drv) { fail("No NVIDIA driver was found"); return 2; }
+    if (!drv) { fail("Mynah needs an NVIDIA graphics card, and no NVIDIA driver was found on this PC"); return 2; }
     int n = 0;
-    if (cuInit(0) != CUDA_SUCCESS || cuDeviceGetCount(&n) != CUDA_SUCCESS || n == 0) { fail("No NVIDIA GPU was found"); return 2; }
+    if (cuInit(0) != CUDA_SUCCESS || cuDeviceGetCount(&n) != CUDA_SUCCESS || n == 0) { fail("Mynah needs an NVIDIA graphics card, and none was found"); return 2; }
     cuDeviceGet(&g_dev, 0);
     cuDevicePrimaryCtxSetFlags(g_dev, CU_CTX_SCHED_SPIN); // waiting for a block must not go through the scheduler
     CUcontext c;
     if (cu(cuDevicePrimaryCtxRetain(&c, g_dev), "Opening the GPU")) return 1;
+    if (cu(cuCtxSetCurrent(c), "Selecting the GPU")) return 1;
+    g_ctx = c;
+    return 0;
+}
+
+int mg_init(char const* dll_dir) {
+    if (int r = mg_open()) return r;
+    if (g_runtime) return 0;
     g_dir = wide(dll_dir);
     HMODULE core = load(L"nvinfer_11.dll"), parser = load(L"nvonnxparser_11.dll");
     if (!core || !parser) return fail("The TensorRT files are missing from the runtime folder");
@@ -103,11 +111,18 @@ int mg_init(char const* dll_dir) {
     make_parser = MakeParserFn(GetProcAddress(parser, "createNvOnnxParser_INTERNAL"));
     make_parser_refitter = MakeParserFn(GetProcAddress(parser, "createNvOnnxParserRefitter_INTERNAL"));
     if (!make_builder || !make_runtime || !make_refitter || !make_parser || !make_parser_refitter) return fail("The TensorRT files do not match this version of Mynah");
-    if (cu(cuCtxSetCurrent(c), "Selecting the GPU")) return 1;
     g_runtime = static_cast<IRuntime*>(make_runtime(&g_logger, NV_TENSORRT_VERSION));
     if (!g_runtime) return fail("TensorRT did not start");
-    g_ctx = c;
     return 0;
+}
+
+// Which generation the card is (120 for the RTX 50 series) and the newest CUDA its driver knows (12090 for 12.9).
+int mg_card(int* kind, int* driver) {
+    int major = 0, minor = 0;
+    cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, g_dev);
+    cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, g_dev);
+    *kind = major * 10 + minor;
+    return cu(cuDriverGetVersion(driver), "Asking for the driver version");
 }
 
 // Name, compute capability and driver version. Engines are only valid for one combination of these.

@@ -1,0 +1,7 @@
+Mynah runs its voices on your graphics card with software made by NVIDIA, called TensorRT. It is not in this setup. The first time you open Mynah, it downloads it from NVIDIA's own server, between 320 and 490 MB depending on your card. Using it means you accept NVIDIA's licence, which follows below.
+
+Your voice never leaves this PC. Mynah only goes online to get NVIDIA's software, to look for a newer version of itself on GitHub, and to get VB-CABLE from VB-Audio if you ask for it.
+
+Use voices of people who agreed to it.
+
+

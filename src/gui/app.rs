@@ -1,17 +1,24 @@
-use super::{art::{Art, BIRDS}, pages::{PAGES, Page}, scene::Sonogram, widgets::*};
+use super::{art::{Art, BIRDS}, pages::{PAGES, Page, bar}, scene::Sonogram, widgets::*};
 use anyhow::Result;
 use eframe::egui::*;
-use mynah::{cable::{self, Outcome}, clip, fit::{self, Fitted}, likeness::Profile, live::*, setup::Paths, store::{Config, Sound, keys}, voice::{self, Voice}};
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicU16, Ordering::Relaxed}, mpsc}, time::{Duration, Instant}};
+use mynah::{cable::{self, Outcome}, clip, fit::{self, Fitted}, likeness::Profile, live::*, setup::Paths, store::{Config, Sound, keys}, update::{self, Offer}, voice::{self, Voice}};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed}, mpsc}, time::{Duration, Instant}};
 
-pub(super) enum Done { Voice(Result<Voice>), Fitted(String, Result<Fitted>), Folder(String, PathBuf, usize, f32), Source(String, PathBuf), Nothing, Target(String, String, Result<Profile>), Tape(Result<Tape>), Cable(Result<Outcome>) }
+pub(super) enum Done { Voice(Result<Voice>), Fitted(String, Result<Fitted>), Folder(String, PathBuf, usize, f32), Source(String, PathBuf), Nothing, Target(String, String, Result<Profile>), Tape(Result<Tape>), Cable(Result<Outcome>), /// What GitHub has, and whether somebody asked or Mynah did by itself.
+    Newest(Result<Option<Offer>>, bool), Update(Result<PathBuf>) }
 #[derive(PartialEq)]
 pub(super) enum Ask { Delete(String), Forget, Rename(String, String), SavePreset(String) }
 
 /// Reading aloud: which sentence, and how much had been recorded when it appeared.
 pub(super) struct Reading { pub line: usize, pub mark: f32, pub was_muted: bool }
 
+/// A newer version, and how far it has come.
+pub(super) struct Update { pub offer: Offer, open: bool, getting: Option<Arc<Getting>>, error: String }
+#[derive(Default)]
+struct Getting { have: AtomicU64, stop: AtomicBool }
+
 pub struct App {
+    pub(super) update: Option<Update>, asked: Instant, pub(super) asking: bool,
     pub(super) paths: Paths, pub(super) live: Live, pub(super) cfg: Config, pub(super) sound: Sound, pub(super) voices: Vec<Voice>, pub(super) picture: Sonogram, mark: TextureHandle, pub(super) art: Art,
     pub(super) page: Page, pub(super) birds: HashMap<String, usize>,
     /// Fitting: the training tools if this PC has them, seconds of you on disk, what the chosen folder holds, the running job, and the voices before and after.
@@ -46,8 +53,11 @@ impl App {
         let mark = cc.egui_ctx.load_texture("mark", ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), TextureOptions::LINEAR);
         let (tx, rx) = mpsc::channel();
         let shot = inspect("MYNAH_SHOT").map(|p| (PathBuf::from(p), inspect("MYNAH_SHOT_AT").and_then(|s| s.parse().ok()).unwrap_or(4.0)));
-        let mut app = Self { picture: Sonogram::new(&cc.egui_ctx), mark, art: Art::default(), page: Page::Talk, birds: HashMap::new(), tools: fit::Tools::find(), mine: fit::seconds(&fit::recordings(&paths)), survey: None, job: None, pair: None, reading: None, paths, live, cfg, sound, voices, tx, rx, busy: vec![], message: None, ask: None, listening: false, binding: 0, dirty: None, keys, recording_since: Instant::now(), shot, script_time: 0.0 };
+        let mut app = Self { update: None, asked: Instant::now(), asking: false, picture: Sonogram::new(&cc.egui_ctx), mark, art: Art::default(), page: Page::Talk, birds: HashMap::new(), tools: fit::Tools::find(), mine: fit::seconds(&fit::recordings(&paths)), survey: None, job: None, pair: None, reading: None, paths, live, cfg, sound, voices, tx, rx, busy: vec![], message: None, ask: None, listening: false, binding: 0, dirty: None, keys, recording_since: Instant::now(), shot, script_time: 0.0 };
         app.flock();
+        update::tidy(&app.paths);
+        if app.cfg.version != update::NOW { if !app.cfg.version.is_empty() { app.say(format!("Mynah is now version {}.", update::NOW)); } app.cfg.version = update::NOW.into(); app.dirty = Some(Instant::now()); }
+        if app.cfg.updates { app.look(&cc.egui_ctx, false); }
         if let Some(p) = inspect("MYNAH_PLAY").filter(|p| !p.is_empty()) { app.open(PathBuf::from(p)); }
         if let Some(p) = inspect("MYNAH_PAGE").and_then(|p| p.parse::<usize>().ok()) { app.page = PAGES[p.min(5)].0; }
         app
@@ -100,14 +110,55 @@ impl App {
     }
     fn mark_ctx(&self) -> Context { CTX.with(|c| c.borrow().clone()) }
 
+    /// Asks GitHub for a newer version. Mynah itself only speaks up when there is one.
+    pub(super) fn look(&mut self, ctx: &Context, wanted: bool) {
+        if self.asking { return; } self.asking = true; self.asked = Instant::now(); let (tx, c) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || { let _ = tx.send(Done::Newest(update::check(), wanted)); c.request_repaint(); });
+    }
+    pub(super) fn show_update(&mut self) { if let Some(u) = &mut self.update { u.open = true; } }
+
+    /// What is new, and the button that installs it.
+    fn offer(&mut self, ctx: &Context) {
+        let Some(u) = &mut self.update else { return }; if !u.open { return; }
+        let here = update::installed(); let size = u.offer.setup().size; let (mut go, mut close) = (false, false);
+        let m = Modal::new(Id::unique("update")).frame(Frame::new().fill(PANEL).stroke(Stroke::new(1.0, LINE)).corner_radius(10).inner_margin(20)).show(ctx, |ui| {
+            ui.set_width(420.0); heading(ui, &format!("Mynah {} is ready", u.offer.version)); ui.add_space(2.0);
+            ScrollArea::vertical().max_height(260.0).show(ui, |ui| for n in &u.offer.notes { ui.horizontal_top(|ui| { ui.spacing_mut().item_spacing.x = 8.0; ui.label(RichText::new("•").color(VOICE)); ui.add(Label::new(n).wrap()); }); });
+            ui.add_space(4.0);
+            if let Some(g) = &u.getting {
+                let have = g.have.load(Relaxed); bar(ui, have as f32 / size.max(1) as f32, VOICE); note(ui, &format!("{} of {} MB. You can keep talking until it restarts.", have / 1_000_000, size.div_ceil(1_000_000)), DIM);
+            } else if !u.error.is_empty() { note(ui, &u.error, ALERT); }
+            else { note(ui, if here { "Mynah closes, installs it and opens again. Your voice is gone for about ten seconds. Your voices and settings stay." } else { "This copy was not put here by the setup, so it cannot replace itself. The download page has the setup." }, DIM); }
+            ui.add_space(6.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if u.getting.is_none() && button(ui, "", if !here { "Open the download page" } else if u.error.is_empty() { "Update and restart" } else { "Try again" }, true, VOICE).clicked() { go = true; }
+                if button(ui, "", if u.getting.is_some() { "Cancel" } else { "Later" }, false, VOICE).clicked() { close = true; }
+            });
+        });
+        if m.should_close() { close = true; }
+        if go && !here { ctx.open_url(OpenUrl::new_tab(update::PAGE)); close = true; }
+        if close { u.open = false; if let Some(g) = u.getting.take() { g.stop.store(true, Relaxed); } }
+        else if go {
+            let g = Arc::new(Getting::default()); u.getting = Some(g.clone()); u.error.clear(); let (tx, c, paths, o) = (self.tx.clone(), ctx.clone(), self.paths.clone(), u.offer.clone());
+            std::thread::spawn(move || { let r = update::fetch(&paths, &o, &|n| { g.have.store(n, Relaxed); !g.stop.load(Relaxed) }); if !g.stop.load(Relaxed) { let _ = tx.send(Done::Update(r)); c.request_repaint(); } });
+        }
+    }
+
     fn events(&mut self, ctx: &Context) {
+        if self.cfg.updates && self.asked.elapsed() > Duration::from_secs(6 * 3600) { self.look(ctx, false); }
         while let Ok(d) = self.rx.try_recv() {
-            if !matches!(d, Done::Fitted(..)) && !self.busy.is_empty() { self.busy.remove(0); }
+            if !matches!(d, Done::Fitted(..) | Done::Newest(..) | Done::Update(..)) && !self.busy.is_empty() { self.busy.remove(0); }
             match d {
                 Done::Voice(Ok(v)) => { self.voices = voice::list(&self.paths); self.flock(); if v.rows == 0 { self.say(format!("{} has no index file, so Pull to the voice does nothing for it.", v.name)); } self.choose(v.id); }
                 Done::Tape(Ok(t)) => { if inspect("MYNAH_PLAY").is_some() { self.live.shared.tape_loop.store(true, Relaxed); } self.live.play(t) },
                 Done::Target(id, name, Ok(p)) => if id == self.cfg.settings.voice { self.sound.target = Some(p); self.sound.target_name = name; self.sound.fitted = false; self.listening = true; self.push(); },
                 Done::Nothing => {}
+                Done::Newest(r, wanted) => { self.asking = false; match r {
+                    Ok(Some(o)) => if self.update.as_ref().is_none_or(|u| u.getting.is_none() && u.offer != o) { self.update = Some(Update { offer: o, open: wanted, getting: None, error: String::new() }); } else if wanted { self.show_update(); },
+                    Ok(None) => if wanted { self.say("You have the newest version."); },
+                    Err(e) => if wanted { self.say(format!("{e:#}")); },
+                } }
+                Done::Update(r) => if let Some(u) = &mut self.update { u.getting = None; match r.and_then(|p| update::start(&p)) { Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close), Err(e) => u.error = format!("{e:#}") } },
                 Done::Folder(id, d, n, m) => if n == 0 { self.say("There are no WAV, FLAC or MP3 files in that folder."); } else { self.cfg.recordings.retain(|r| r.0 != id); self.cfg.recordings.push((id, d.clone())); self.survey = Some((d, n, m)); self.push(); },
                 Done::Source(id, p) => if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) { v.source = p; if let Err(e) = v.save() { self.say(e.to_string()); } },
                 Done::Fitted(from, r) => { self.job = None; match r {
@@ -187,7 +238,11 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover()); ui.painter().image(self.mark.id(), Rect::from_center_size(r.center() - vec2(0.0, 6.0), Vec2::splat(46.0)), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE); ui.spacing_mut().item_spacing.y = 4.0;
         for (page, ico, name) in PAGES {
             // Settings sit at the bottom, away from the everyday pages.
-            if page == Page::Setup { ui.add_space((ui.available_height() - 64.0).max(0.0)); }
+            if page == Page::Setup {
+                let new = self.update.is_some(); ui.add_space((ui.available_height() - if new { 116.0 } else { 64.0 }).max(0.0));
+                if new && button_wide(ui, "", "Update", true, VOICE, ui.available_width()).on_hover_text("A newer version of Mynah is ready").clicked() { self.show_update(); }
+                if new { ui.add_space(8.0); }
+            }
             let on = self.page == page; let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click()); let hot = ui.ctx().animate_bool(resp.id, resp.hovered());
             if on || hot > 0.0 { ui.painter().rect_filled(r, 9, if on { RAISED } else { mix(PANEL, RAISED, hot * 0.7) }); } if resp.has_focus() { ui.painter().rect_stroke(r, 9, Stroke::new(1.5, VOICE), StrokeKind::Inside); }
             ui.painter().text(r.center_top() + vec2(1.0, 23.0), Align2::CENTER_CENTER, ico, FontId::new(24.0, FontFamily::Name("fill".into())), if on { VOICE } else { DIM });
@@ -303,7 +358,7 @@ impl eframe::App for App {
         Panel::left("rail").exact_size(104.0).frame(Frame::new().fill(PANEL).inner_margin(Margin::symmetric(8, 14))).resizable(false).show_separator_line(false).show(ui, |ui| self.rail(ui));
         Panel::bottom("bottom").exact_size(58.0).frame(Frame::new().fill(GROUND).inner_margin(Margin::symmetric(32, 8))).resizable(false).show(ui, |ui| self.bottom(ui));
         CentralPanel::default().frame(Frame::new().fill(GROUND)).show(ui, |ui| match self.page { Page::Talk => self.talk(ui), Page::Voices => self.voices_page(ui), Page::Fit => self.fit_page(ui), Page::Sound => self.sound_page(ui), Page::How => self.how_page(ui), Page::Setup => self.setup_page(ui) });
-        self.dialogs(&ctx);
+        self.dialogs(&ctx); self.offer(&ctx);
 
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let busy = self.busy.last().cloned(); let old = self.message.as_ref().is_some_and(|m| m.1.elapsed().as_secs() > 7 || m.0.is_empty()); if old { self.message = None; }

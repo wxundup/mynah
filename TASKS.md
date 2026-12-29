@@ -24,17 +24,23 @@ Decided: no code from Vonovox. It is closed source, so only the open projects un
 
 Left out or open:
 
-- [ ] Try it with the real microphone and by ear (needs YJ)
-- [ ] Hear whether Fit to me helps YJ's voice. The scores cannot tell it apart from the voice at its normal settings.
+- [ ] Try it with the real microphone and by ear
+- [ ] Hear whether Fit to me helps a real person. The scores cannot tell it apart from the voice at its normal settings.
 - [ ] A voice trained on a real person's recordings. BrattyWarm learned from generated speech, and that caps it.
 - [ ] A better decoder than HiFi-GAN, the largest remaining source of an artificial sound. Every voice would need training again.
 - [ ] AP-BWE upscaling. It wants to hear far ahead, which costs delay. "Air" fills the top octave without any.
 - [ ] ASIO devices. Windows' own low-latency and exclusive modes are used instead.
 - [ ] Run the VB-CABLE installer for real on a PC without it. Everything up to starting it is tested.
-- [ ] Before sharing: VB-Audio's agreement to the install button, compiler files for other NVIDIA generations, and NVIDIA's redistribution terms
+- [ ] Try RTX 20, 30 and 40 cards. Only an RTX 5070 Ti was tested.
 
 Asked 2026-12-29: the do re mi exercise
 
 - [x] Research how a voice goes up and down in pitch, and add it to docs/voice-research.md
 - [x] Sing a rising do re mi fa sol la ti do through Mynah and have every note come out in tune and steady (measured, not heard)
 - [x] Build what was missing: held notes are noticed, and the melody setting leaves them alone
+
+Asked 2026-12-29: an update system, a setup and a release, to give Mynah to somebody else
+
+- [x] A setup that needs no administrator, and fetches the right NVIDIA files on the first start
+- [x] Updates from inside Mynah, signed with the project's own key
+- [x] One command that builds and publishes a release (`tools/release.py`)

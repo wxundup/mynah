@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::{Path, PathBuf}};
 
 /// Raise this whenever the files in `models` change, so compiled copies are rebuilt.
-const MODELS: &str = "2";
+pub const MODELS: &str = "2";
 
 #[derive(Clone, Debug)]
 pub struct Paths { pub models: PathBuf, pub runtime: PathBuf, pub data: PathBuf }
@@ -16,7 +16,9 @@ impl Paths {
         // Next to the app when installed, or up in the project folder while developing.
         let home = exe.ancestors().skip(1).find(|d| d.join("models").join("mel.bin").exists()).context("The models folder is missing. Reinstall Mynah.")?;
         let data = std::env::var_os("MYNAH_DATA").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Mynah"))).context("no user folder")?;
-        let p = Self { models: home.join("models"), runtime: home.join("runtime"), data };
+        // NVIDIA's files sit next to the app in the project folder. An installed Mynah fetched them itself (`src/nvidia.rs`).
+        let near = home.join("runtime"); let runtime = if near.join("nvinfer_11.dll").exists() { near } else { data.join("runtime") };
+        let p = Self { models: home.join("models"), runtime, data };
         fs::create_dir_all(p.voices())?;
         Ok(p)
     }
@@ -91,8 +93,8 @@ fn compile_apart(net: &Path, out: &Path, p: &Part) -> Result<()> {
     if !r.status.success() || !out.exists() { return Err(anyhow!("{}", String::from_utf8_lossy(&r.stderr).trim().to_string())); }
     Ok(())
 }
-/// Closing Mynah also ends the compilers it started.
-fn end_with_us(child: &std::process::Child) {
+/// Closing Mynah also ends the compilers and downloads it started.
+pub(crate) fn end_with_us(child: &std::process::Child) {
     use std::{os::windows::io::AsRawHandle, sync::OnceLock}; use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
     static JOB: OnceLock<usize> = OnceLock::new();
     unsafe {

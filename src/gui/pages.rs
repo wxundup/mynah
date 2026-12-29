@@ -1,7 +1,7 @@
 //! The pages. Each answers one question: is it working, who do I sound like, how do I make it fit me, how does it sound, how does it work, what is plugged in.
 use super::{app::*, art::{self, Art, EAR, FOLDS, HEAD, MIC, Pic, ladder, picture}, scene, widgets::*};
 use eframe::egui::*;
-use mynah::{convert::{PitchModel, Timing}, fit, fx::{Fx, MicKind}, live::*, setup::Embedder, store::{self, Sound, keys}};
+use mynah::{convert::{PitchModel, Timing}, fit, fx::{Fx, MicKind}, live::*, setup::Embedder, store::{self, Sound, keys}, update};
 use std::{path::PathBuf, sync::atomic::Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,7 +39,7 @@ fn text(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).size(15.5).li
 /// Downloaded voices can have names as long as a sentence.
 fn short(n: &str) -> String { let n = n.trim_end_matches(" for me"); if n.chars().count() > 26 { format!("{}…", n.chars().take(25).collect::<String>().trim_end()) } else { n.into() } }
 fn clock(s: f32) -> String { format!("{}:{:02}", s as u32 / 60, s as u32 % 60) }
-fn bar(ui: &mut Ui, part: f32, tint: Color32) { let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover()); ui.painter().rect_filled(r, 3, TRACK); ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * part.clamp(0.0, 1.0)), 3, tint); }
+pub(super) fn bar(ui: &mut Ui, part: f32, tint: Color32) { let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover()); ui.painter().rect_filled(r, 3, TRACK); ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * part.clamp(0.0, 1.0)), 3, tint); }
 
 impl App {
     pub(super) fn talk(&mut self, ui: &mut Ui) {
@@ -53,9 +53,10 @@ impl App {
             _ if set.muted => { head = "You are muted".into(); line = "Nobody hears anything until you press Unmute.".into(); c = ALERT; }
             _ if set.bypass => { head = "They hear your real voice".into(); line = "Press My real voice again to switch back.".into(); c = ALERT; }
             State::NoVoice => { head = "First, choose who you want to sound like".into(); line = "Mynah plays RVC voices. Drop a .pth or .zip file into this window, or press Add a voice.".into(); }
+            State::Fetching(a, b) => { head = "Getting NVIDIA's files".into(); line = format!("{} of {} MB. Your graphics card needs them for the voices. This happens once.", a / 1_000_000, b / 1_000_000); }
             State::Preparing(a, b) => { head = "Getting ready for your graphics card".into(); line = format!("Step {} of {b}. This takes about a minute and only happens once.", a + 1); }
             State::Loading => { head = format!("Waking up {name}"); }
-            State::Failed(e) => { head = format!("{name} did not start"); line = e.clone(); c = ALERT; }
+            State::Failed(e) => { head = if none { "Mynah is not ready yet".into() } else { format!("{name} did not start") }; line = e.clone(); c = ALERT; }
             State::Ready if !bad_out.is_empty() => { head = "Your voice has nowhere to go yet".into(); line = "Look at the ear on the right.".into(); c = ALERT; }
             State::Ready if !bad_in.is_empty() => { head = "Mynah cannot hear you yet".into(); line = "Look at the microphone on the left.".into(); c = ALERT; }
             State::Ready => line = format!("Your friends hear you {:.0} ms after you speak.", sh.delay_ms()),
@@ -207,7 +208,6 @@ impl App {
                 ui.vertical(|ui| { ui.set_width(w); ui.spacing_mut().item_spacing.y = 6.0;
                     let mut on = t.wobble > 0.0; let mut v = if on { t.wobble } else { 1.0 };
                     if effect(ui, Pic::Wobble, "Throat wobble", "No two beats of your vocal cords are the same. This passes that on. Without it a voice sounds like a machine.", &mut on, &mut v, 0.0..=1.0, 1.0, PERCENT, None) { t.wobble = if on { v } else { 0.0 }; ch = true; }
-                    ch |= effect(ui, Pic::Husk, "Breath in the voice", "Air that rushes past the vocal cords while they sing. Voice models leave part of it out.", &mut f.husk_on, &mut f.husk, 0.0..=1.0, d.husk, PERCENT, None);
                     ch |= effect(ui, Pic::Breath, "My own S, T and breaths", "Mixes in these sounds from your microphone. They carry no identity, but they are real.", &mut f.breath_on, &mut f.breath, 0.0..=1.0, d.breath, PERCENT, None);
                     ch |= effect(ui, Pic::Loudness, "My loudness", "Whisper and it whispers, shout and it shouts.", &mut f.dynamics_on, &mut f.dynamics, 0.0..=1.0, d.dynamics, PERCENT, None);
                     ch |= effect(ui, Pic::Soften, "Soften whistles", "Turns down whistling and metallic ringing the moment it appears.", &mut f.smooth_on, &mut f.smooth, 0.0..=1.0, d.smooth, PERCENT, None);
@@ -357,7 +357,7 @@ impl App {
                     text(ui, "People know this sound from every call they have had. A voice without any of it sounds like it was made in a computer. The microphone, room and noise on the Sound page put it back.");
                 });
                 heading(ui, "What gives an AI voice away"); ui.add_space(8.0);
-                for (k, a, t, what) in [(Pic::Wobble, 1.0, "Every beat is the same", "Voice models smooth the pitch over many beats. Mynah measures each beat of your own vocal cords and passes the unevenness on."), (Pic::Husk, 0.9, "There is too little air in it", "Models leave out part of the breath inside a voice, and what they add is a steady hiss. Mynah adds air that puffs in time with the voice."), (Pic::Breath, 0.8, "It never breathes in", "Models answer silence with perfect silence. My own S, T and breaths lets the real ones through."), (Pic::Soften, 0.9, "It guesses at your sounds", "A model knows only its own recordings, so it is unsure about yours. Fit to me teaches it. The voice should also come from recordings of a person. If it was made from AI speech, that sound is baked in.")] {
+                for (k, a, t, what) in [(Pic::Wobble, 1.0, "Every beat is the same", "Voice models smooth the pitch over many beats. Mynah measures each beat of your own vocal cords and passes the unevenness on."), (Pic::Room(0.25), 0.7, "It comes from nowhere", "Voices are trained on studio recordings, so they sound as if there were no room and no microphone. The microphone and room on the Sound page work on the voice itself, not only around it."), (Pic::Breath, 0.8, "It never breathes in", "Models answer silence with perfect silence. My own S, T and breaths lets the real ones through."), (Pic::Soften, 0.9, "It guesses at your sounds", "A model knows only its own recordings, so it is unsure about yours. Fit to me teaches it. The voice should also come from recordings of a person. If it was made from AI speech, that sound is baked in.")] {
                     ui.horizontal_top(|ui| { let (r, _) = ui.allocate_exact_size(vec2(190.0, 84.0), Sense::hover()); picture(ui.painter(), r.shrink2(vec2(0.0, 8.0)), k, a, VOICE); ui.add_space(22.0); ui.vertical(|ui| { ui.set_max_width(640.0); ui.spacing_mut().item_spacing.y = 4.0; ui.label(RichText::new(t).font(strong(16.0))); text(ui, what); }); }); ui.add_space(14.0);
                 }
             });
@@ -370,7 +370,9 @@ impl App {
             title(ui, "Settings"); ui.add_space(6.0); heading(ui, "Microphone"); self.mic_picker(ui); meter(ui, "in", sh.meters.input.get(), YOU, sh.meters.talking.load(Relaxed)); let c = &mut self.cfg.settings;
             ch |= slider(ui, "Volume", "", &mut c.gain, -24.0..=24.0, 0.0, DB);
             ch |= slider(ui, "Sensitivity", "", &mut c.sensitivity, 0.0..=1.0, 0.5, PERCENT); note(ui, "How easily a sound counts as you talking. The bar lights up when it does.", DIM);
-            ch |= toggle(ui, "Remove background noise", "Fans, keyboards and traffic. Adds 10 ms of delay.", &mut c.denoise);
+            ui.add_space(6.0); heading(ui, "Sounds around you");
+            for (k, a, b) in [(Around::Keep, "Leave them as they are", "Only your voice changes. Music and noise pass through"), (Around::Remove, "Take them out", "The others hear nothing but your voice"), (Around::Change, "Change them too", "12 ms faster, but noise and music turn into odd voices")] { if menu_row(ui, a, b, c.around == k).clicked() { c.around = k; ch = true; } }
+            ui.add_space(6.0);
             ch |= toggle(ui, "Keep the microphone to myself", "About 7 ms faster, but no other app can use the microphone meanwhile.", &mut c.exclusive);
             ui.add_space(14.0); heading(ui, "Where the voice goes"); self.out_picker(ui); meter(ui, "out", sh.meters.output.get(), VOICE, true); self.cable(ui, true);
             ch |= slider(ui, "Volume", "", &mut self.sound.fx.volume, -24.0..=24.0, 0.0, DB);
@@ -385,6 +387,12 @@ impl App {
             } });
             ui.add_space(14.0); heading(ui, "Keys that work inside games");
             for (i, n) in [(1u8, "Mute"), (2, "My real voice")] { ui.horizontal(|ui| { ui.label(n); ui.with_layout(Layout::right_to_left(Align::Center), |ui| { let k = if i == 1 { self.cfg.key_mute } else { self.cfg.key_bypass }; if button_wide(ui, "", &if self.binding == i { "Press a key, or Escape".to_string() } else { keys::name(k) }, self.binding == i, VOICE, 150.0).on_hover_text("Click, then press the key you want. Delete removes it.").clicked() { self.binding = i; } }); }); }
+            ui.add_space(14.0); heading(ui, "Updates");
+            ui.horizontal(|ui| { ui.label(format!("Mynah {}", update::NOW)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (label, ctx) = (if self.asking { "Looking".to_string() } else { self.update.as_ref().map_or("Look for updates".into(), |u| format!("Get {}", u.offer.version)) }, ui.ctx().clone());
+                if button_wide(ui, "", &label, self.update.is_some(), VOICE, 150.0).clicked() { if self.update.is_some() { self.show_update(); } else { self.look(&ctx, true); } }
+            }); });
+            ch |= toggle(ui, "Look for updates by itself", "Asks GitHub when Mynah opens and every six hours. Nothing is installed until you say so.", &mut self.cfg.updates);
             ui.add_space(14.0); let c = &mut self.cfg.settings;
             CollapsingHeader::new(RichText::new("For the curious").font(strong(17.0))).show(ui, |ui| {
                 ui.label(RichText::new("Finds your pitch with").color(DIM)); for (k, a, b) in [(PitchModel::Rmvpe, "RMVPE", "Most reliable, also with noise around you"), (PitchModel::Fcpe, "FCPE", "Lighter on the graphics card")] { if menu_row(ui, a, b, c.pitch_model == k).clicked() { c.pitch_model = k; ch = true; } }

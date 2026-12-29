@@ -69,10 +69,10 @@ pub struct Converter {
     plan: Option<Plan>,
     mel: Mel, model: PitchModel, mel_ring: Vec<f32>,
     ring: Vec<f32>, dry: Vec<f32>,
-    f0: [f32; P], f0_out: [f32; P], micro: Micro, melody: crate::melody::Melody, wobble: [f32; MS], hz: [f32; MS], cycles: [f64; MS + 1],
+    f0: [f32; P], sure: [f32; P], f0_out: [f32; P], micro: Micro, melody: crate::melody::Melody, wobble: [f32; MS], hz: [f32; MS], cycles: [f64; MS + 1],
     a: f64, played: f64, t_ref: f64, d_ref: f64, ratio: f64,
     tail: Vec<f32>, fresh: bool, white: Vec<f32>, rng: Rng, sinc: Sinc,
-    wet: Vec<f32>, voiced: Vec<f32>,
+    wet: Vec<f32>, voiced: Vec<f32>, shown: std::ops::Range<usize>,
 }
 
 /// One block of result. `dry` is your own voice at the same moments, for effects that compare the two.
@@ -102,9 +102,9 @@ impl Converter {
             noise: Shared::new(192 * P)?, warp: Shared::new(FLOW * MAX_K)?, source: Shared::new(MAX_K * up)?, out: Shared::new(MAX_K * up)?,
             feats: Buf::new(CTX * 768)?, found: Shared::new(FIND * 768)?, matched: Shared::new(MATCH * 768)?, known: [false; MATCH], latent: Buf::new(192 * FLOW)?, data, plan: None,
             mel: Mel::new(&nets.mel_file, nets.pitch_model)?, model: nets.pitch_model, mel_ring: vec![0.0; 128 * MELS],
-            ring: vec![0.0; RING], dry: vec![0.0; P * 480], f0: [0.0; P], f0_out: [0.0; P], micro: Micro::default(), melody: Default::default(), wobble: [0.0; MS], hz: [0.0; MS], cycles: [0.0; MS + 1],
+            ring: vec![0.0; RING], dry: vec![0.0; P * 480], f0: [0.0; P], sure: [0.0; P], f0_out: [0.0; P], micro: Micro::default(), melody: Default::default(), wobble: [0.0; MS], hz: [0.0; MS], cycles: [0.0; MS + 1],
             a: 0.0, played: 0.0, t_ref: 0.0, d_ref: 0.0, ratio: 1.0, tail: vec![], fresh: true,
-            white: (0..1 << 17).map(|_| rng.gauss()).collect(), rng, sinc: Sinc::new(1.0), wet: vec![], voiced: vec![], nets,
+            white: (0..1 << 17).map(|_| rng.gauss()).collect(), rng, sinc: Sinc::new(1.0), wet: vec![], voiced: vec![], shown: 0..0, nets,
         };
         for v in s.noise.iter_mut() { *v = s.rng.gauss() * 0.66666; }
         s.nets.embed.input("audio", &s.audio.gpu, &[1, RING as i64])?;
@@ -135,6 +135,8 @@ impl Converter {
         Ok(s)
     }
 
+    /// Your pitch and the one of the voice, one pair per 10 ms of the block that was just made.
+    pub fn pitches(&self) -> impl Iterator<Item = (f32, f32)> + '_ { self.shown.clone().map(|j| (self.f0[j], self.f0_out[j])) }
     pub fn has_index(&self) -> bool { self.data.is_some() }
     pub fn rate(&self) -> u32 { self.nets.rate }
     pub fn rows(&self) -> usize { self.rows }
@@ -205,7 +207,7 @@ impl Converter {
 
         // Slide everything along the timeline.
         push(&mut self.ring, new16); push(&mut self.dry, new48);
-        self.f0.copy_within(frames.., 0); self.f0_out.copy_within(frames.., 0); self.wobble.copy_within(frames * 10.., 0); self.hz.copy_within(frames * 10.., 0); self.cycles.copy_within(frames * 10.., 0);
+        self.f0.copy_within(frames.., 0); self.sure.copy_within(frames.., 0); self.f0_out.copy_within(frames.., 0); self.wobble.copy_within(frames * 10.., 0); self.hz.copy_within(frames * 10.., 0); self.cycles.copy_within(frames * 10.., 0);
         self.f0[P - frames..].fill(0.0); self.f0_out[P - frames..].fill(0.0);
         for row in self.noise.chunks_exact_mut(P) { row.copy_within(frames.., 0); }
         for r in 0..192 { for i in P - frames..P { self.noise[r * P + i] = self.rng.gauss() * 0.66666; } }
@@ -247,7 +249,9 @@ impl Converter {
         for j in (P - MELS).max(locked.min(P))..P {
             let row = (j + MELS - P) * BINS;
             self.f0[j] = crate::mel::decode_pitch(&self.salience[row..row + BINS], self.model);
+            self.sure[j] = self.salience[row..row + BINS].iter().fold(0.0, |a, v| a.max(*v));
         }
+        crate::edges::tidy(&mut self.f0, &self.sure, &self.ring[..P * HOP], (P - MELS).max(locked.min(P)), tune.center);
         self.melody.hear(&self.f0, frames, tune.range, tune.center);
         for j in (P - MELS).max(locked.min(P))..P { let f = self.f0[j]; self.f0_out[j] = if f > 0.0 { (f * (self.melody.stretch(f) + tune.pitch / 12.0).exp2()).clamp(40.0, 1400.0) } else { 0.0 }; }
         let from = if self.fresh { 0 } else { (((self.played - start) * 10.0).ceil().max(0.0) as usize).min(MS) };
@@ -303,6 +307,7 @@ impl Converter {
         self.fresh = false; self.played = end;
 
         let (d0, j0) = (((end - block as f64 - start) * 480.0).round() as usize, (end - block as f64 - start) as usize);
+        self.shown = j0..j0 + block;
         self.voiced.clear(); self.voiced.extend(self.f0[j0..j0 + block].iter().map(|f| (*f > 0.0) as u8 as f32));
         let now = self.f0[j0..j0 + block].iter().zip(&self.f0_out[j0..]).filter(|x| *x.0 > 0.0).last();
         (self.stats.pitch_in, self.stats.pitch_out) = now.map_or((0.0, 0.0), |x| (*x.0, *x.1));

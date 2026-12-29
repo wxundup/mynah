@@ -5,6 +5,8 @@ use std::{ffi::{CStr, CString, c_char, c_int, c_void}, marker::PhantomData, path
 type Raw = *mut c_void;
 unsafe extern "C" {
     fn mg_error() -> *const c_char;
+    fn mg_open() -> c_int;
+    fn mg_card(kind: *mut c_int, driver: *mut c_int) -> c_int;
     fn mg_init(dir: *const c_char) -> c_int;
     fn mg_device(out: *mut c_char, len: c_int) -> c_int;
     fn mg_build(onnx: *const c_char, out: *const c_char, level: c_int, refit: c_int, ranges: *const c_char) -> c_int;
@@ -40,6 +42,9 @@ fn cp(p: &Path) -> CString { c(&p.to_string_lossy()) }
 
 /// Opens the GPU. `runtime` is the folder with the TensorRT files. Safe to call again from any thread.
 pub fn init(runtime: &Path) -> Result<()> { if unsafe { mg_init(cp(runtime).as_ptr()) } != 0 { return Err(error()); } Ok(()) }
+/// Which generation the graphics card is (120 for the RTX 50 series) and the newest CUDA its driver knows (12090 for 12.9).
+/// Needs only the driver, none of the files in `runtime`.
+pub fn card() -> Result<(u32, u32)> { let (mut k, mut d) = (0, 0); if unsafe { mg_open() } != 0 { return Err(error()); } ok(unsafe { mg_card(&mut k, &mut d) })?; Ok((k as u32, d as u32)) }
 /// Must run once on every thread that talks to the GPU.
 pub fn enter_thread() -> Result<()> { ok(unsafe { mg_thread() }) }
 /// "name|architecture|driver|TensorRT version"

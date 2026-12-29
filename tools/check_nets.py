@@ -1,7 +1,7 @@
 """The rewritten layers must match the originals."""
-import torch, nets
+import sys, torch, nets
 from rvc.lib.algorithm.synthesizers import Synthesizer
-P = r"D:\Downloads\Vonovox-1.6.9\Vonovox-1.6.9\assets\models\presets\5\model.pth"
+P = sys.argv[1]  # any RVC v2 voice
 w = torch.load(P, map_location="cpu", weights_only=True)["weight"]
 with torch.no_grad():
     v = nets.Voice(48000, 200, w); cfg = list(nets.CONFIGS[48000]); cfg[-3] = w["emb_g.weight"].shape[0]

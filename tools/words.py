@@ -10,7 +10,7 @@ def dist(a, b):
         q, d[0] = d[0], i
         for j, y in enumerate(b, 1): q, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, q + (x != y))
     return d[-1]
-for f in sys.argv[1:]:
+for f in sys.argv[1:] if __name__ == "__main__" else []:
     x = librosa.load(f, sr=16000)[0]; cut = json.load(open(f"D:/Repos/mynah/tools/out/lab/in/{f[-7:-4]}.json")); parts = [x[max(0, int((a - .1) * 16000)):int((b + .15) * 16000)] for a, b, _ in cut]
     out = p([{"raw": q, "sampling_rate": 16000} for q in parts], batch_size=16); e = n = 0
     for (_, _, t), o in zip(cut, out): a, b = norm(t), norm(o["text"]); e += dist(a, b); n += len(a)

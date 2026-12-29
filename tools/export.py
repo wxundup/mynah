@@ -10,7 +10,7 @@ import nets
 CTX, FLOW, MATCH, LOOK, MEL = 100, 64, 40, 12, 32
 OUT = os.environ.get("OUT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models"))
 A = nets.APPLIO + r"\rvc\models"
-SPIN = os.environ.get("SPIN_DIR", r"D:\Downloads\Vonovox-1.6.9\Vonovox-1.6.9\assets\spin")
+SPIN = os.environ.get("SPIN_DIR", A + r"\embedders\spin")
 
 def export(m, args, name, inputs, outputs, axes=None, fold=True):
     path = os.path.join(OUT, name + ".onnx")
