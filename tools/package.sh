@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Mynah and fills dist/Mynah. The big files are hard links, so they take no extra space on this drive.
+# Builds Mynah and fills dist/Mynah. Without a runtime folder, Mynah fetches those files itself. The big files are hard links, so they take no extra space on this drive.
 set -e
 cd "$(dirname "$0")/.."
 # Windows' C++ library goes into the program, because not every PC has it. Without the rest, the program would contain
@@ -13,5 +13,5 @@ mkdir -p dist/Mynah/models dist/Mynah/runtime dist/Mynah/licenses
 for f in mynah mynah-cli; do rm -f dist/Mynah/$f.old 2>/dev/null || true; [ ! -e dist/Mynah/$f.exe ] || mv -f dist/Mynah/$f.exe dist/Mynah/$f.old; done
 cp target/release/mynah.exe target/release/mynah-cli.exe README.md THIRD-PARTY.md dist/Mynah/
 rm -f dist/Mynah/licenses/*; cp THIRD-PARTY-LICENSES.txt vendor/tensorrt/NVIDIA-LICENSE.txt dist/Mynah/licenses/; cp vendor/tensorrt/LICENSE dist/Mynah/licenses/TensorRT-headers.txt
-for d in models runtime; do for f in $d/*; do ln -f "$f" "dist/Mynah/$f"; done; done
+for d in models runtime; do for f in $d/*; do [ ! -e "$f" ] || ln -f "$f" "dist/Mynah/$f"; done; done
 du -sh dist/Mynah
