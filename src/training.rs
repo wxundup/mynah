@@ -53,15 +53,25 @@ pub fn find(data: &Path) -> Option<Tools> {
 }
 fn get(url: &str, file: &Path, size: u64, hash: &str, progress: &dyn Fn(f32)) -> Result<()> {
     fs::create_dir_all(file.parent().unwrap())?;
-    fetch::get(url, 0, size, file, &|n| {
-        progress(n as f32 / size as f32);
-        true
-    })?;
-    if fetch::sha256(file)? != hash {
-        fs::remove_file(file)?;
-        bail!("Download verification failed. Try again.");
+    // GitHub codeload ignores byte ranges. Never append a whole zip to a partial one.
+    if url == APPLIO && file.metadata().is_ok_and(|m| m.len() < size) {
+        fs::File::create(file)?;
     }
-    Ok(())
+    for attempt in 0..2 {
+        fetch::get(url, 0, size, file, &|n| {
+            progress(n as f32 / size as f32);
+            true
+        })?;
+        if fetch::sha256(file)? == hash {
+            return Ok(());
+        }
+        fs::remove_file(file)?;
+        // A connection may also have dropped during this attempt.
+        if url != APPLIO || attempt == 1 {
+            break;
+        }
+    }
+    bail!("Download verification failed. Try again.")
 }
 fn unpack(file: &Path, d: &Path, uv: bool) -> Result<()> {
     let mut zip = zip::ZipArchive::new(fs::File::open(file)?)?;
@@ -192,6 +202,16 @@ pub fn install(data: &Path, show: &dyn Fn(&str, f32)) -> Result<Tools> {
             "requirements.txt",
         ],
     )?;
+    // The pinned scikit-learn wheel includes the Microsoft C++ runtime. Make it
+    // available to torch on PCs without the system redistributable.
+    let site = d.join(".venv/Lib/site-packages");
+    if site.join("sklearn/.libs/msvcp140.dll").is_file() {
+        fs::write(
+            site.join("mynah_runtime.pth"),
+            r#"import os, sys; sys._mynah_runtime = os.add_dll_directory(os.path.join(sys.prefix, "Lib", "site-packages", "sklearn", ".libs"))
+"#,
+        )?;
+    }
     for (name, size, hash) in MODELS {
         let url = format!("https://huggingface.co/IAHispano/Applio/resolve/main/Resources/{name}");
         get(&url, &d.join("rvc/models").join(name), size, hash, &|n| {
