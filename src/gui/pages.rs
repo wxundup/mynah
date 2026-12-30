@@ -249,10 +249,42 @@ impl App {
         false
     }
 
+    fn training_setup(&mut self, ui: &mut Ui) {
+        heading(ui, "Training tools");
+        text(ui, "Mynah needs Python, PyTorch, Applio and two audio models to fit a voice on this PC. The download is about 3.5 GB.");
+        ui.add_space(8.0);
+        if let Some(status) = &self.installing {
+            let (stage, part) = status.lock().clone();
+            text(ui, &stage);
+            if part < 0.0 { ui.spinner(); } else { bar(ui, part, VOICE); }
+            note(ui, "Keep Mynah open. You can use other pages while it installs.", DIM);
+            return;
+        }
+        if let Some(error) = &self.install_error { text(ui, error); }
+        let label = if self.install_error.is_some() { "Try again" } else { "Install training tools" };
+        if button(ui, "", label, true, VOICE).clicked() {
+            self.install_error = None;
+            let status = std::sync::Arc::new(parking_lot::Mutex::new(("Starting download".to_owned(), -1.0)));
+            self.installing = Some(status.clone());
+            let (data, tx, ctx) = (self.paths.data.clone(), self.tx.clone(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let result = mynah::training::install(&data, &|stage, part| {
+                    let mut last = status.lock();
+                    if last.0 != stage || (part - last.1).abs() >= 0.01 || part == 1.0 {
+                        *last = (stage.to_owned(), part);
+                        ctx.request_repaint();
+                    }
+                });
+                let _ = tx.send(Done::Installed(result));
+                ctx.request_repaint();
+            });
+        }
+    }
+
     pub(super) fn fit_page(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect().shrink2(vec2(32.0, 26.0)); let ctx = ui.ctx().clone();
         if self.reading.is_some() { return self.read_aloud(ui, rect); }
-        let Some(v) = self.voice().cloned() else { at(ui, rect, |ui| { title(ui, "Fit a voice to you"); text(ui, "Add a voice first. Then come back here."); ui.add_space(8.0); if button(ui, icon::PLUS, "Add a voice", true, VOICE).clicked() { self.add_voice(&ctx); } }); return };
+        let Some(v) = self.voice().cloned() else { at(ui, rect, |ui| { title(ui, "Fit a voice to you"); text(ui, "You will need an RVC v2 voice and the recordings it was trained on."); ui.add_space(8.0); if button(ui, icon::PLUS, "Add a voice", true, VOICE).clicked() { self.add_voice(&ctx); } if self.tools.is_none() { ui.add_space(24.0); self.training_setup(ui); } }); return };
         let i = self.bird(&v.id); let left = rect.with_max_x(rect.left() + rect.width() * 0.46); let right = rect.with_min_x(rect.left() + rect.width() * 0.46 + 44.0); let p = ui.painter().clone();
         let job = self.job.as_ref().map(|j| j.progress.lock().clone());
 
@@ -273,7 +305,7 @@ impl App {
                 heading(ui, "Hear the difference"); text(ui, "Turn on Hear myself below, talk, and switch between the two."); let now = self.cfg.settings.voice.clone(); let w = (ui.available_width() - 16.0) / 2.0;
                 ui.horizontal(|ui| { if button_wide(ui, "", "Before", now == a, VOICE, w).clicked() { self.choose(a); } if button_wide(ui, icon::ME, "Fitted to me", now == b, VOICE, w).clicked() { self.choose(b); } }); ui.add_space(18.0);
             }
-            let Some(tools) = self.tools.clone() else { heading(ui, "Not on this PC"); text(ui, "Fitting needs Mynah's training tools, which are several gigabytes and are not part of the app. They are in the tools folder of the project. A voice that was fitted there works on any PC."); return };
+            let Some(tools) = self.tools.clone() else { self.training_setup(ui); return };
             let have = self.mine; let folder = self.cfg.recordings.iter().find(|r| r.0 == v.id).map(|r| r.1.clone());
             if let Some(d) = &folder && self.survey.as_ref().is_none_or(|s| s.0 != *d) { self.count_folder(&ctx, v.id.clone(), d.clone()); }
             let step = |ui: &mut Ui, ok: bool, t: &str| { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); if ok { ui.painter().circle_filled(r.center(), 11.0, YOU); ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::CHECK, body(14.0), GROUND); } else { ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(1.5, DIM)); } heading(ui, t); }); };

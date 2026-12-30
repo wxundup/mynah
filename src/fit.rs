@@ -56,6 +56,9 @@ pub fn start(paths: &Paths, tools: Tools, from: &Voice, name: String, target: &P
     let work = paths.data.join("fit"); fs::create_dir_all(&work)?; let out = work.join("fitted.pth"); let _ = fs::remove_file(&out);
     let log = fs::File::create(work.join("log.txt"))?;
     let mut c = Command::new(&tools.python);
+    if let Some(dir) = tools.script.parent() && dir.join("rvc/lib").is_dir() {
+        c.env("APPLIO_DIR", dir).env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+    }
     c.arg("-u").arg(&tools.script).arg("--voice").arg(&from.source).arg("--target").arg(target).arg("--out").arg(&out).arg("--you").args(&you);
     c.current_dir(tools.script.parent().context("no folder")?).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(log).creation_flags(0x0800_0000 | 0x0000_4000); // no console, below normal priority
     let mut child = c.spawn().context("The training program did not start.")?;

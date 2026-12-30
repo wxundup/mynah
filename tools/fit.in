@@ -1,0 +1,6 @@
+torch @ https://download.pytorch.org/whl/cu128/torch-2.11.0%2Bcu128-cp312-cp312-win_amd64.whl
+transformers==4.57.3
+numpy==2.2.6
+librosa==0.11.0
+soxr==1.0.0
+torchaudio @ https://download.pytorch.org/whl/cu128/torchaudio-2.11.0%2Bcu128-cp312-cp312-win_amd64.whl

@@ -2,6 +2,11 @@
 
 `python tools/release.py` takes the notes for a release, and for the update window inside Mynah, from the first section. Keep one line per point.
 
+## 0.2.1
+
+- Open Fit to me and choose Install training tools. Mynah downloads about 3.5 GB and checks your NVIDIA GPU. You can keep using Mynah during setup.
+- You still need an RVC v2 voice and the recordings it was trained on.
+
 ## 0.2.0
 
 - The first version with a setup. Mynah gets the files your graphics card needs from NVIDIA by itself, for RTX 20 to 50 and GTX 16.

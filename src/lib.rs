@@ -23,3 +23,4 @@ pub mod store;
 pub mod update;
 pub mod voice;
 pub mod wav;
+pub mod training;

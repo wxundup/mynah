@@ -4,7 +4,7 @@ use eframe::egui::*;
 use mynah::{cable::{self, Outcome}, clip, fit::{self, Fitted}, likeness::Profile, live::*, setup::Paths, store::{Config, Sound, keys}, update::{self, Offer}, voice::{self, Voice}};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed}, mpsc}, time::{Duration, Instant}};
 
-pub(super) enum Done { Voice(Result<Voice>), Fitted(String, Result<Fitted>), Folder(String, PathBuf, usize, f32), Source(String, PathBuf), Nothing, Target(String, String, Result<Profile>), Tape(Result<Tape>), Cable(Result<Outcome>), /// What GitHub has, and whether somebody asked or Mynah did by itself.
+pub(super) enum Done { Installed(Result<fit::Tools>), Voice(Result<Voice>), Fitted(String, Result<Fitted>), Folder(String, PathBuf, usize, f32), Source(String, PathBuf), Nothing, Target(String, String, Result<Profile>), Tape(Result<Tape>), Cable(Result<Outcome>), /// What GitHub has, and whether somebody asked or Mynah did by itself.
     Newest(Result<Option<Offer>>, bool), Update(Result<PathBuf>) }
 #[derive(PartialEq)]
 pub(super) enum Ask { Delete(String), Forget, Rename(String, String), SavePreset(String) }
@@ -22,6 +22,8 @@ pub struct App {
     pub(super) paths: Paths, pub(super) live: Live, pub(super) cfg: Config, pub(super) sound: Sound, pub(super) voices: Vec<Voice>, pub(super) picture: Sonogram, mark: TextureHandle, pub(super) art: Art,
     pub(super) page: Page, pub(super) birds: HashMap<String, usize>,
     /// Fitting: the training tools if this PC has them, seconds of you on disk, what the chosen folder holds, the running job, and the voices before and after.
+    pub(super) installing: Option<Arc<parking_lot::Mutex<(String, f32)>>>,
+    pub(super) install_error: Option<String>,
     pub(super) tools: Option<fit::Tools>, pub(super) mine: f32, pub(super) survey: Option<(PathBuf, usize, f32)>, pub(super) job: Option<fit::Job>, pub(super) pair: Option<(String, String)>, pub(super) reading: Option<Reading>,
     pub(super) tx: mpsc::Sender<Done>, rx: mpsc::Receiver<Done>, busy: Vec<String>, message: Option<(String, Instant)>, pub(super) ask: Option<Ask>, listening: bool, pub(super) binding: u8,
     dirty: Option<Instant>, keys: Arc<(AtomicU16, AtomicU16, AtomicBool)>, recording_since: Instant, shot: Option<(PathBuf, f64)>, script_time: f64,
@@ -53,7 +55,8 @@ impl App {
         let mark = cc.egui_ctx.load_texture("mark", ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), TextureOptions::LINEAR);
         let (tx, rx) = mpsc::channel();
         let shot = inspect("MYNAH_SHOT").map(|p| (PathBuf::from(p), inspect("MYNAH_SHOT_AT").and_then(|s| s.parse().ok()).unwrap_or(4.0)));
-        let mut app = Self { update: None, asked: Instant::now(), asking: false, picture: Sonogram::new(&cc.egui_ctx), mark, art: Art::default(), page: Page::Talk, birds: HashMap::new(), tools: fit::Tools::find(), mine: fit::seconds(&fit::recordings(&paths)), survey: None, job: None, pair: None, reading: None, paths, live, cfg, sound, voices, tx, rx, busy: vec![], message: None, ask: None, listening: false, binding: 0, dirty: None, keys, recording_since: Instant::now(), shot, script_time: 0.0 };
+        let mut app = Self { update: None, asked: Instant::now(), asking: false, picture: Sonogram::new(&cc.egui_ctx), mark, art: Art::default(), page: Page::Talk, birds: HashMap::new(), installing: None, install_error: None,
+            tools: mynah::training::find(&paths.data).or_else(|| if inspect("MYNAH_NO_DEV_TOOLS").is_some() { None } else { fit::Tools::find() }), mine: fit::seconds(&fit::recordings(&paths)), survey: None, job: None, pair: None, reading: None, paths, live, cfg, sound, voices, tx, rx, busy: vec![], message: None, ask: None, listening: false, binding: 0, dirty: None, keys, recording_since: Instant::now(), shot, script_time: 0.0 };
         app.flock();
         update::tidy(&app.paths);
         if app.cfg.version != update::NOW { if !app.cfg.version.is_empty() { app.say(format!("Mynah is now version {}.", update::NOW)); } app.cfg.version = update::NOW.into(); app.dirty = Some(Instant::now()); }
@@ -147,12 +150,19 @@ impl App {
     fn events(&mut self, ctx: &Context) {
         if self.cfg.updates && self.asked.elapsed() > Duration::from_secs(6 * 3600) { self.look(ctx, false); }
         while let Ok(d) = self.rx.try_recv() {
-            if !matches!(d, Done::Fitted(..) | Done::Newest(..) | Done::Update(..)) && !self.busy.is_empty() { self.busy.remove(0); }
+            if !matches!(d, Done::Installed(..) | Done::Fitted(..) | Done::Newest(..) | Done::Update(..)) && !self.busy.is_empty() { self.busy.remove(0); }
             match d {
                 Done::Voice(Ok(v)) => { self.voices = voice::list(&self.paths); self.flock(); if v.rows == 0 { self.say(format!("{} has no index file, so Pull to the voice does nothing for it.", v.name)); } self.choose(v.id); }
                 Done::Tape(Ok(t)) => { if inspect("MYNAH_PLAY").is_some() { self.live.shared.tape_loop.store(true, Relaxed); } self.live.play(t) },
                 Done::Target(id, name, Ok(p)) => if id == self.cfg.settings.voice { self.sound.target = Some(p); self.sound.target_name = name; self.sound.fitted = false; self.listening = true; self.push(); },
                 Done::Nothing => {}
+                Done::Installed(result) => {
+                    self.installing = None;
+                    match result {
+                        Ok(t) => { self.tools = Some(t); self.say("Training tools are ready."); }
+                        Err(e) => self.install_error = Some(format!("{e:#}")),
+                    }
+                }
                 Done::Newest(r, wanted) => { self.asking = false; match r {
                     Ok(Some(o)) => if self.update.as_ref().is_none_or(|u| u.getting.is_none() && u.offer != o) { self.update = Some(Update { offer: o, open: wanted, getting: None, error: String::new() }); } else if wanted { self.show_update(); },
                     Ok(None) => if wanted { self.say("You have the newest version."); },

@@ -51,9 +51,12 @@ A voice model has only heard its own recordings, so it guesses at your sounds. *
 sentences and teaches the voice what they mean, in about three minutes. It adds a second voice and leaves the first alone.
 You also need the folder of recordings the voice was made from.
 
-This runs `tools/train.py`, which is not part of the packaged app. Mynah looks for it in a `tools` folder next to the exe
-or in any folder above it, so `dist/Mynah` inside this project finds it. It needs a Python in `tools/.venv` with PyTorch
-for CUDA, and an [Applio](https://github.com/IAHispano/Applio) folder with its models, set in `tools/nets.py`.
+On a fresh PC, open **Fit to me** and choose **Install training tools**. Keep Mynah open during the roughly
+3.5 GB download. It installs a private Python 3.12 environment, CUDA PyTorch, Applio, ContentVec and RMVPE
+under `%LOCALAPPDATA%\Mynah\training`, then checks both models on your NVIDIA GPU. If setup stops, choose
+**Try again**. You can install the tools before adding a voice. The voice and its training recordings are separate.
+
+Development builds can still use the project's `tools/.venv` and an Applio checkout set through `APPLIO_DIR`.
 
 [docs/voice-research.md](docs/voice-research.md) explains how voices and microphones work, what gives an AI voice away,
 what Mynah does about it, and what that measured.
