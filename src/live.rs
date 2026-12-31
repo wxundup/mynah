@@ -1,6 +1,6 @@
 //! The running voice changer. Four threads that never wait for each other: the microphone, the voice, and up to two outputs.
 //! A fifth loads voices, so the current one keeps talking until the next is ready.
-use crate::{audio::{self, Capture, Devices, Playback, SR}, convert::*, drift::Drift, fx::{Fx, Rack, db, lin}, gpu, input::{FRAME, Input}, likeness::{self, Matched, Profile}, nvidia, setup::{Embedder, Nets, Paths, is_ready, prepare}, split::{Split, VOICE_LAG}, voice, wav::Down3};
+use crate::{audio::{self, Capture, Devices, Playback, SR}, convert::*, drift::Drift, fetch::Pace, fx::{Fx, Rack, db, lin}, gpu, input::{FRAME, Input}, likeness::{self, Matched, Profile}, nvidia, setup::{Embedder, Nets, Paths, is_ready, prepare}, split::{Split, VOICE_LAG}, voice, wav::Down3};
 use anyhow::{Result, anyhow};
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
@@ -33,7 +33,8 @@ impl Default for Settings {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum State { #[default] NoVoice, /// Downloading NVIDIA's files: bytes so far and in all.
-    Fetching(u64, u64), Preparing(usize, usize), Loading, Ready, Failed(String) }
+    /// Bytes so far, bytes in all, and bytes per second once that is known.
+    Fetching(u64, u64, Option<f32>), Preparing(usize, usize), Loading, Ready, Failed(String) }
 
 /// A number the interface may read at any time.
 #[derive(Default)]
@@ -217,7 +218,8 @@ fn loader(s: &Shared, paths: &Paths, next: mpsc::Sender<Option<Converter>>, old:
         }
         have = Some(want.clone());
         // On a new PC, or after a new graphics card. It starts before there is a voice, because it is the longest wait.
-        if let Err(e) = nvidia::fetch(paths, &|a, b| { *s.state.lock() = State::Fetching(a, b); !s.quitting() }) { let _ = next.send(None); *s.state.lock() = State::Failed(format!("{e:#}")); continue; }
+        let pace = Pace::default();
+        if let Err(e) = nvidia::fetch(paths, &|a, b| { *s.state.lock() = State::Fetching(a, b, pace.add(a)); !s.quitting() }) { let _ = next.send(None); *s.state.lock() = State::Failed(format!("{e:#}")); continue; }
         let Some(v) = voice::list(paths).into_iter().find(|v| v.id == want.0) else { let _ = next.send(None); *s.state.lock() = State::NoVoice; continue };
         let r = (|| -> Result<Converter> {
             gpu::init(&paths.runtime)?;

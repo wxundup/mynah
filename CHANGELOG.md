@@ -2,6 +2,12 @@
 
 `python tools/release.py` takes the notes for a release, and for the update window inside Mynah, from the first section. Keep one line per point.
 
+## 0.2.2
+
+- Downloads are much faster where one connection to the server is slow. Mynah uses eight, and replaces any that crawl.
+- The first start shows how fast NVIDIA's files arrive and how long they still take.
+- PyTorch, the big download in Fit to me, goes on where it stopped instead of starting over.
+
 ## 0.2.1
 
 - Open Fit to me and choose Install training tools. Mynah downloads about 3.5 GB and checks your NVIDIA GPU. You can keep using Mynah during setup.

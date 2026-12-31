@@ -38,6 +38,7 @@ fn title(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).font(strong(
 fn text(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).size(15.5).line_height(Some(22.0)).color(mix(DIM, TEXT, 0.45))).wrap()); }
 /// Downloaded voices can have names as long as a sentence.
 fn short(n: &str) -> String { let n = n.trim_end_matches(" for me"); if n.chars().count() > 26 { format!("{}…", n.chars().take(25).collect::<String>().trim_end()) } else { n.into() } }
+fn left(s: f32) -> String { match (s / 60.0).round() as u32 { 0 => "less than a minute left".into(), 1 => "about a minute left".into(), m @ 2..=90 => format!("about {m} minutes left"), m => format!("about {} hours left", (m + 30) / 60) } }
 fn clock(s: f32) -> String { format!("{}:{:02}", s as u32 / 60, s as u32 % 60) }
 pub(super) fn bar(ui: &mut Ui, part: f32, tint: Color32) { let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover()); ui.painter().rect_filled(r, 3, TRACK); ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * part.clamp(0.0, 1.0)), 3, tint); }
 
@@ -53,7 +54,10 @@ impl App {
             _ if set.muted => { head = "You are muted".into(); line = "Nobody hears anything until you press Unmute.".into(); c = ALERT; }
             _ if set.bypass => { head = "They hear your real voice".into(); line = "Press My real voice again to switch back.".into(); c = ALERT; }
             State::NoVoice => { head = "First, choose who you want to sound like".into(); line = "Mynah plays RVC voices. Drop a .pth or .zip file into this window, or press Add a voice.".into(); }
-            State::Fetching(a, b) => { head = "Getting NVIDIA's files".into(); line = format!("{} of {} MB. Your graphics card needs them for the voices. This happens once.", a / 1_000_000, b / 1_000_000); }
+            State::Fetching(a, b, pace) => {
+                head = "Getting NVIDIA's files".into(); let part = format!("{} of {} MB", a / 1_000_000, b / 1_000_000);
+                line = match pace { None => format!("{part}. Your graphics card needs them for the voices. This happens once."), Some(p) if *p < 1_000.0 && a < b => { c = ALERT; format!("{part}. Nothing is arriving right now. Check your internet connection. Mynah keeps trying.") } Some(p) => format!("{part} at {:.1} MB a second, {}. This happens once.", p / 1e6, left((b - a) as f32 / p.max(1.0))) };
+            }
             State::Preparing(a, b) => { head = "Getting ready for your graphics card".into(); line = format!("Step {} of {b}. This takes about a minute and only happens once.", a + 1); }
             State::Loading => { head = format!("Waking up {name}"); }
             State::Failed(e) => { head = if none { "Mynah is not ready yet".into() } else { format!("{name} did not start") }; line = e.clone(); c = ALERT; }

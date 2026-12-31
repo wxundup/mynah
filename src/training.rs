@@ -11,6 +11,13 @@ use std::{
 const UV: &str = "https://files.pythonhosted.org/packages/d4/43/f374fad7ad94e4a8c47cf09f00d803c76c6cc7f225668c41f4e2fb5de000/uv-0.11.19-py3-none-win_amd64.whl";
 const APPLIO: &str =
     "https://codeload.github.com/IAHispano/Applio/zip/a8e5ad43c4c47f6251b696740bb4c1e64410a65d";
+/// uv starts big files over when a connection breaks, so Mynah fetches this one itself.
+const TORCH: (&str, u64, &str) = (
+    "torch-2.11.0%2Bcu128-cp312-cp312-win_amd64.whl",
+    2753189216,
+    "7c78215c3af4f62e63f2b2e360f1722fc719b0853c7ac22666483d9810613a4c",
+);
+const TORCH_FROM: &str = "https://download.pytorch.org/whl/cu128/";
 const MODELS: [(&str, u64, &str); 3] = [
     (
         "embedders/contentvec/config.json",
@@ -53,25 +60,15 @@ pub fn find(data: &Path) -> Option<Tools> {
 }
 fn get(url: &str, file: &Path, size: u64, hash: &str, progress: &dyn Fn(f32)) -> Result<()> {
     fs::create_dir_all(file.parent().unwrap())?;
-    // GitHub codeload ignores byte ranges. Never append a whole zip to a partial one.
-    if url == APPLIO && file.metadata().is_ok_and(|m| m.len() < size) {
-        fs::File::create(file)?;
-    }
-    for attempt in 0..2 {
-        fetch::get(url, 0, size, file, &|n| {
-            progress(n as f32 / size as f32);
-            true
-        })?;
-        if fetch::sha256(file)? == hash {
-            return Ok(());
-        }
+    fetch::get(url, 0, size, file, &|n| {
+        progress(n as f32 / size as f32);
+        true
+    })?;
+    if fetch::sha256(file)? != hash {
         fs::remove_file(file)?;
-        // A connection may also have dropped during this attempt.
-        if url != APPLIO || attempt == 1 {
-            break;
-        }
+        bail!("Download verification failed. Try again.");
     }
-    bail!("Download verification failed. Try again.")
+    Ok(())
 }
 fn unpack(file: &Path, d: &Path, uv: bool) -> Result<()> {
     let mut zip = zip::ZipArchive::new(fs::File::open(file)?)?;
@@ -164,9 +161,11 @@ pub fn install(data: &Path, show: &dyn Fn(&str, f32)) -> Result<Tools> {
     unpack(&a, &d, false)?;
     fs::write(d.join("train.py"), include_bytes!("../tools/train.py"))?;
     fs::write(d.join("nets.py"), include_bytes!("../tools/nets.py"))?;
+    let torch = TORCH.0.replace("%2B", "+");
+    let (from, here) = (format!("{TORCH_FROM}{}", TORCH.0), format!("./{torch}"));
     fs::write(
         d.join("requirements.txt"),
-        include_bytes!("../tools/fit-requirements.txt"),
+        include_str!("../tools/fit-requirements.txt").replace(&from, &here),
     )?;
     show("Installing Python 3.12", -1.);
     run(
@@ -182,6 +181,9 @@ pub fn install(data: &Path, show: &dyn Fn(&str, f32)) -> Result<Tools> {
             ".venv",
         ],
     )?;
+    get(&from, &d.join(&torch), TORCH.1, TORCH.2, &|n| {
+        show("Downloading PyTorch, 2.8 GB", n)
+    })?;
     show(
         "Installing PyTorch and audio tools. This can take several minutes.",
         -1.,
@@ -239,6 +241,7 @@ nets.Embedder("rvc/models/embedders/contentvec", True).to("cuda")
 RMVPE0Predictor("rvc/models/predictors/rmvpe.pt", "cuda")"#,
         ],
     )?;
+    let _ = fs::remove_file(d.join(&torch));
     fs::write(d.join("ready"), b"1")?;
     find(data).context("Training files are incomplete.")
 }
@@ -251,6 +254,12 @@ mod tests {
         fs::write(&file, b"bad").unwrap();
         assert!(get("", &file, 3, "wrong", &|_| {}).is_err());
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn torch_comes_from_our_own_download() {
+        let r = include_str!("../tools/fit-requirements.txt");
+        assert!(r.contains(&format!("{TORCH_FROM}{}", TORCH.0)) && r.contains(TORCH.2));
     }
 
     #[test]
