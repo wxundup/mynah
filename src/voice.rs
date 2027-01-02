@@ -50,6 +50,9 @@ pub fn find_index(pth: &Path) -> Option<PathBuf> {
     named.or(if all.len() == 1 { all.first() } else { None }).cloned()
 }
 
+/// Gives a voice the index that came without it.
+pub fn attach(v: &mut Voice, index_file: &Path) -> Result<()> { let x = index::read(index_file)?; write(&v.dir.join("index.bin"), bytemuck::cast_slice(&x))?; v.rows = x.len() / index::WIDTH; v.save() }
+
 pub fn import(paths: &Paths, file: &Path, index_file: Option<&Path>, name: Option<&str>) -> Result<Voice> {
     if file.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) { return import_zip(paths, file, name); }
     let mut c = Checkpoint::open(file)?;

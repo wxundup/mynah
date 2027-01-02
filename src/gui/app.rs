@@ -1,10 +1,13 @@
 use super::{art::{Art, BIRDS}, pages::{PAGES, Page, bar}, scene::Sonogram, widgets::*};
 use anyhow::Result;
 use eframe::egui::*;
-use mynah::{cable::{self, Outcome}, clip, fit::{self, Fitted}, likeness::Profile, live::*, setup::Paths, store::{Config, Sound, keys}, update::{self, Offer}, voice::{self, Voice}};
+use mynah::{cable::{self, Outcome}, clip, fit::{self, Fitted}, likeness::Profile, live::*, melody, open, setup::Paths, store::{Config, DONE, Sound, keys}, update::{self, Offer}, voice::{self, Voice}};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed}, mpsc}, time::{Duration, Instant}};
 
-pub(super) enum Done { Installed(Result<fit::Tools>), Voice(Result<Voice>), Fitted(String, Result<Fitted>), Folder(String, PathBuf, usize, f32), Source(String, PathBuf), Nothing, Target(String, String, Result<Profile>), Tape(Result<Tape>), Cable(Result<Outcome>), /// What GitHub has, and whether somebody asked or Mynah did by itself.
+pub(super) enum Done { Installed(Result<fit::Tools>), /// Files another copy of Mynah was asked to open, and a voice that was just downloaded.
+    Opened(Vec<PathBuf>), Found(PathBuf), /// Voices that were in the downloads folder before Mynah was.
+    Nearby(Vec<PathBuf>), Clips(Vec<PathBuf>), Checked(Vec<PathBuf>, Result<(f32, Vec<fit::Clip>)>), Made(Result<Fitted>),
+    Voice(Result<Voice>), Fitted(String, Result<Fitted>), Folder(String, PathBuf, usize, f32), Source(String, PathBuf), Nothing, Target(String, String, Result<Profile>), Tape(Result<Tape>), Cable(Result<Outcome>), /// What GitHub has, and whether somebody asked or Mynah did by itself.
     Newest(Result<Option<Offer>>, bool), Update(Result<PathBuf>) }
 #[derive(PartialEq)]
 pub(super) enum Ask { Delete(String), Forget, Rename(String, String), SavePreset(String) }
@@ -12,13 +15,20 @@ pub(super) enum Ask { Delete(String), Forget, Rename(String, String), SavePreset
 /// Reading aloud: which sentence, and how much had been recorded when it appeared.
 pub(super) struct Reading { pub line: usize, pub mark: f32, pub was_muted: bool }
 
+/// A voice to be made: its recordings, what was heard in them, and the rest of the form.
+#[derive(Default)]
+pub(super) struct Plan { pub clips: Vec<PathBuf>, pub heard: Option<Result<(f32, Vec<fit::Clip>), String>>, pub name: String, pub agreed: bool, pub length: usize }
+
 /// A newer version, and how far it has come.
 pub(super) struct Update { pub offer: Offer, open: bool, getting: Option<Arc<Getting>>, error: String }
 #[derive(Default)]
 struct Getting { have: AtomicU64, stop: AtomicBool }
 
+/// Seconds of talking it takes to know how high somebody speaks.
+pub(super) const TALK: f32 = 8.0;
+
 pub struct App {
-    pub(super) update: Option<Update>, asked: Instant, pub(super) asking: bool,
+    pub(super) update: Option<Update>, asked: Instant, gauged: Instant, pub(super) asking: bool,
     pub(super) paths: Paths, pub(super) live: Live, pub(super) cfg: Config, pub(super) sound: Sound, pub(super) voices: Vec<Voice>, pub(super) picture: Sonogram, mark: TextureHandle, pub(super) art: Art,
     pub(super) page: Page, pub(super) birds: HashMap<String, usize>,
     /// Fitting: the training tools if this PC has them, seconds of you on disk, what the chosen folder holds, the running job, and the voices before and after.
@@ -26,12 +36,14 @@ pub struct App {
     pub(super) install_error: Option<String>,
     pub(super) tools: Option<fit::Tools>, pub(super) mine: f32, pub(super) survey: Option<(PathBuf, usize, f32)>, pub(super) job: Option<fit::Job>, pub(super) pair: Option<(String, String)>, pub(super) reading: Option<Reading>,
     pub(super) tx: mpsc::Sender<Done>, rx: mpsc::Receiver<Done>, busy: Vec<String>, message: Option<(String, Instant)>, pub(super) ask: Option<Ask>, listening: bool, pub(super) binding: u8,
+    /// Downloaded voices to ask about, whether to look for them, the voice being made, and the page of the first steps.
+    found: Vec<PathBuf>, notice: Arc<AtomicBool>, pub(super) plan: Plan, pub(super) making: bool, pub(super) step: usize, pub(super) nearby: Vec<PathBuf>,
     dirty: Option<Instant>, keys: Arc<(AtomicU16, AtomicU16, AtomicBool)>, recording_since: Instant, shot: Option<(PathBuf, f64)>, script_time: f64,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths, mut cfg: Config) -> Self {
-        style(&cc.egui_ctx);
+        style(&cc.egui_ctx); CTX.with(|c| *c.borrow_mut() = cc.egui_ctx.clone());
         let voices = voice::list(&paths);
         if !voices.iter().any(|v| v.id == cfg.settings.voice) { cfg.settings.voice = voices.first().map(|v| v.id.clone()).unwrap_or_default(); }
         cfg.settings.muted = false; cfg.settings.bypass = false; cfg.settings.on = true;
@@ -51,18 +63,33 @@ impl App {
                 std::thread::sleep(Duration::from_millis(8));
             }
         });
+        // Files that were opened in Explorer while Mynah runs, and voices that were just downloaded.
+        let (tx, rx) = mpsc::channel(); let notice = Arc::new(AtomicBool::new(cfg.notice));
+        let (send, k, on, ctx, inbox, since) = (tx.clone(), keys.clone(), notice.clone(), cc.egui_ctx.clone(), paths.clone(), if cfg.looked > 0 { cfg.looked } else { open::now() });
+        std::thread::spawn(move || {
+            let mut watch = open::downloads().map(|d| open::Watch::new(d, since));
+            for round in 0u32.. {
+                if k.2.load(Relaxed) { return; } let mut news = vec![];
+                if let Some(f) = open::handed(&inbox) { news.push(Done::Opened(f)); }
+                if round % 4 == 0 && on.load(Relaxed) && let Some(w) = &mut watch { news.extend(w.look().into_iter().map(Done::Found)); }
+                for n in news { let _ = send.send(n); ctx.request_repaint(); } std::thread::sleep(Duration::from_millis(400));
+            }
+        });
         let im = image::load_from_memory(include_bytes!("../../assets/mark.png")).unwrap().to_rgba8();
         let mark = cc.egui_ctx.load_texture("mark", ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), TextureOptions::LINEAR);
-        let (tx, rx) = mpsc::channel();
         let shot = inspect("MYNAH_SHOT").map(|p| (PathBuf::from(p), inspect("MYNAH_SHOT_AT").and_then(|s| s.parse().ok()).unwrap_or(4.0)));
-        let mut app = Self { update: None, asked: Instant::now(), asking: false, picture: Sonogram::new(&cc.egui_ctx), mark, art: Art::default(), page: Page::Talk, birds: HashMap::new(), installing: None, install_error: None,
-            tools: mynah::training::find(&paths.data).or_else(|| if inspect("MYNAH_NO_DEV_TOOLS").is_some() { None } else { fit::Tools::find() }), mine: fit::seconds(&fit::recordings(&paths)), survey: None, job: None, pair: None, reading: None, paths, live, cfg, sound, voices, tx, rx, busy: vec![], message: None, ask: None, listening: false, binding: 0, dirty: None, keys, recording_since: Instant::now(), shot, script_time: 0.0 };
+        let mut app = Self { update: None, asked: Instant::now(), gauged: Instant::now(), asking: false, picture: Sonogram::new(&cc.egui_ctx), mark, art: Art::default(), page: Page::Talk, birds: HashMap::new(), installing: None, install_error: None,
+            tools: mynah::training::find(&paths.data).or_else(|| if inspect("MYNAH_NO_DEV_TOOLS").is_some() { None } else { fit::Tools::find() }), mine: fit::seconds(&fit::recordings(&paths)), survey: None, job: None, pair: None, reading: None, paths, live, cfg, sound, voices, tx, rx, busy: vec![], message: None, ask: None, listening: false, binding: 0, found: vec![], notice, plan: Plan::default(), making: false, step: 0, nearby: vec![], dirty: None, keys, recording_since: Instant::now(), shot, script_time: 0.0 };
         app.flock();
         update::tidy(&app.paths);
         if app.cfg.version != update::NOW { if !app.cfg.version.is_empty() { app.say(format!("Mynah is now version {}.", update::NOW)); } app.cfg.version = update::NOW.into(); app.dirty = Some(Instant::now()); }
+        match app.cfg.first { None => app.begin(&cc.egui_ctx, 0), Some(i) if i < DONE => app.begin(&cc.egui_ctx, i), _ => {} }
+        for p in open::asked() { app.arrive(p); }
         if app.cfg.updates { app.look(&cc.egui_ctx, false); }
         if let Some(p) = inspect("MYNAH_PLAY").filter(|p| !p.is_empty()) { app.open(PathBuf::from(p)); }
-        if let Some(p) = inspect("MYNAH_PAGE").and_then(|p| p.parse::<usize>().ok()) { app.page = PAGES[p.min(5)].0; }
+        if let Some(p) = inspect("MYNAH_PAGE").and_then(|p| p.parse::<usize>().ok()) { app.page = match p { 6 => Page::Make, 7 => Page::Start, _ => PAGES[p.min(5)].0 }; }
+        if let Some(p) = inspect("MYNAH_CLIPS") { app.plan.name = "Anna".into(); app.plan.agreed = true; app.add_clips(&cc.egui_ctx, p.split('|').map(PathBuf::from).collect()); }
+        if let Some(p) = inspect("MYNAH_STEP").and_then(|p| p.parse().ok()) { app.step = p; }
         app
     }
 
@@ -80,7 +107,8 @@ impl App {
         self.cfg.settings.tune = self.sound.tune; self.cfg.settings.fx = self.sound.fx.clone();
         self.live.set(self.cfg.settings.clone()); self.dirty = Some(Instant::now());
     }
-    fn save(&mut self) { if self.dirty.take().is_some() { self.cfg.save(&self.paths); if let Some(v) = self.voice() { self.sound.save(v); } } }
+    pub(super) fn remember(&mut self) { self.dirty.get_or_insert(Instant::now()); }
+    fn save(&mut self) { if self.dirty.take().is_some() { self.cfg.looked = open::now(); self.cfg.save(&self.paths); if let Some(v) = self.voice() { self.sound.save(v); } } }
     pub(super) fn choose(&mut self, id: String) {
         if id == self.cfg.settings.voice { return; }
         self.save(); self.cfg.settings.voice = id; self.listening = false;
@@ -102,14 +130,33 @@ impl App {
     pub(super) fn my_pitch(&self) -> f32 { if self.live.shared.tape_on.load(Relaxed) { self.live.shared.meters.center.get() } else { self.cfg.pitch } }
     pub(super) fn mute(&self, on: bool) { self.live.shared.settings.rcu(|s| { let mut s = (**s).clone(); s.muted = on; s }); }
 
+    /// A file that came from Explorer. Opening the same voice twice picks it instead of adding it again.
+    pub(super) fn arrive(&mut self, p: PathBuf) { self.open(p); if self.touring() { self.page = Page::Start; self.go(1); } else { self.page = Page::Voices; } }
+    fn known(&self, p: &Path) -> Option<&Voice> { let at = |p: &Path| p.metadata().and_then(|m| m.modified()).ok(); self.voices.iter().find(|v| v.source == p && at(&v.dir.join("voice.json")) >= at(p)) }
+
     /// Voices become voices, sound files play in place of the microphone.
     fn open(&mut self, p: PathBuf) {
         let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase(); let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let ctx = self.mark_ctx();
-        if ext == "pth" || ext == "zip" { let paths = self.paths.clone(); self.work(&format!("Adding {name}"), &ctx, move || { let ix = voice::find_index(&p); Done::Voice(voice::import(&paths, &p, ix.as_deref(), None)) }); }
-        else if ext == "index" { self.say("Drop the .pth file of this voice. The index next to it is picked up with it."); }
+        if let Some(v) = self.known(&p).cloned() { self.say(format!("{} is already here.", v.name)); self.choose(v.id); }
+        else if ext == "pth" || ext == "zip" { let paths = self.paths.clone(); self.work(&format!("Adding {name}"), &ctx, move || { let ix = voice::find_index(&p); Done::Voice(voice::import(&paths, &p, ix.as_deref(), None)) }); }
+        else if ext == "index" { if !self.late(&p) { self.say("Drop the .pth file of this voice. The index next to it is picked up with it."); } }
         else if clip::KINDS.contains(&ext.as_str()) { self.work(&format!("Opening {name}"), &ctx, move || Done::Tape(clip::load(&p).map(|x| Tape { name, sound: Arc::new(x) }))); }
         else { self.say("Mynah opens RVC voices (.pth or .zip) and sound files."); }
+    }
+    /// An index that came after its voice. Browsers finish the small file first.
+    fn late(&mut self, p: &Path) -> bool {
+        let Some(v) = self.voices.iter_mut().find(|v| v.rows == 0 && v.source.parent() == p.parent() && voice::find_index(&v.source).as_deref() == Some(p)) else { return false };
+        match voice::attach(v, p) { Ok(()) => { let (id, t) = (v.id.clone(), format!("{} got its index file.", v.name)); if id == self.cfg.settings.voice { self.live.reload(); } self.say(t); } Err(e) => { let e = format!("{e:#}"); self.say(e); } } true
+    }
+    /// Asks about a voice that was just downloaded.
+    fn ask_found(&mut self, ctx: &Context) {
+        let Some(p) = self.found.first().cloned() else { return }; let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned(); let (mut add, mut no) = (false, false);
+        Area::new(Id::unique("found")).anchor(Align2::RIGHT_TOP, vec2(-24.0, 24.0)).order(Order::Foreground).show(ctx, |ui| Frame::new().fill(RAISED).stroke(Stroke::new(1.0, TRACK)).corner_radius(10).inner_margin(18).show(ui, |ui| {
+            ui.set_width(320.0); ui.add(Label::new(RichText::new(format!("Add {name}?")).font(strong(17.0))).truncate()); note(ui, "This voice just arrived in your downloads.", DIM); ui.add_space(4.0);
+            ui.horizontal(|ui| { add = button(ui, icon::PLUS, "Add this voice", true, VOICE).clicked(); no = button(ui, "", "Not now", false, VOICE).clicked(); });
+        }));
+        if add || no { self.found.remove(0); } if add { self.arrive(p); }
     }
     fn mark_ctx(&self) -> Context { CTX.with(|c| c.borrow().clone()) }
 
@@ -150,16 +197,30 @@ impl App {
     fn events(&mut self, ctx: &Context) {
         if self.cfg.updates && self.asked.elapsed() > Duration::from_secs(6 * 3600) { self.look(ctx, false); }
         while let Ok(d) = self.rx.try_recv() {
-            if !matches!(d, Done::Installed(..) | Done::Fitted(..) | Done::Newest(..) | Done::Update(..)) && !self.busy.is_empty() { self.busy.remove(0); }
+            if !matches!(d, Done::Installed(..) | Done::Opened(..) | Done::Found(..) | Done::Nearby(..) | Done::Checked(..) | Done::Made(..) | Done::Fitted(..) | Done::Newest(..) | Done::Update(..)) && !self.busy.is_empty() { self.busy.remove(0); }
             match d {
                 Done::Voice(Ok(v)) => { self.voices = voice::list(&self.paths); self.flock(); if v.rows == 0 { self.say(format!("{} has no index file, so Pull to the voice does nothing for it.", v.name)); } self.choose(v.id); }
                 Done::Tape(Ok(t)) => { if inspect("MYNAH_PLAY").is_some() { self.live.shared.tape_loop.store(true, Relaxed); } self.live.play(t) },
                 Done::Target(id, name, Ok(p)) => if id == self.cfg.settings.voice { self.sound.target = Some(p); self.sound.target_name = name; self.sound.fitted = false; self.listening = true; self.push(); },
                 Done::Nothing => {}
+                Done::Opened(files) => { ctx.send_viewport_cmd(ViewportCommand::Minimized(false)); ctx.send_viewport_cmd(ViewportCommand::Focus); for f in files { self.arrive(f); } }
+                Done::Found(p) => if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("index")) { self.late(&p); } else if self.known(&p).is_none() && !self.found.contains(&p) { self.nearby.retain(|n| *n != p); self.found.push(p); ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(UserAttentionType::Informational)); },
+                Done::Nearby(v) => self.nearby = v.into_iter().filter(|p| self.known(p).is_none() && !self.found.contains(p)).collect(),
+                Done::Clips(v) => self.add_clips(ctx, v),
+                Done::Checked(of, r) => if of == self.plan.clips { self.plan.heard = Some(r.map_err(|e| format!("{e:#}"))); },
+                Done::Made(r) => { self.job = None; self.making = false; match r {
+                    Ok(f) => {
+                        let mut s = Sound { natural: f.target_pitch, lively: f.target_lively, ..Sound::default() }; s.tune.similarity = 0.3; s.save(&f.voice); if f.your_pitch > 0.0 { self.cfg.pitch = f.your_pitch; }
+                        if let [d] = &self.plan.clips[..] && d.is_dir() { self.cfg.recordings.push((f.voice.id.clone(), d.clone())); }
+                        self.say(format!("{} is ready. Talk, and hear what it does.", f.voice.name)); self.plan = Plan::default(); self.voices = voice::list(&self.paths); self.flock(); self.choose(f.voice.id);
+                        if self.touring() { self.page = Page::Start; self.go(2); } else if self.page == Page::Make { self.page = Page::Talk; } ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(UserAttentionType::Informational));
+                    }
+                    Err(e) => self.say(format!("{e:#}")),
+                } }
                 Done::Installed(result) => {
                     self.installing = None;
                     match result {
-                        Ok(t) => { self.tools = Some(t); self.say("Training tools are ready."); }
+                        Ok(t) => { self.tools = Some(t); self.say("Training tools are ready."); self.recheck(ctx); }
                         Err(e) => self.install_error = Some(format!("{e:#}")),
                     }
                 }
@@ -190,7 +251,11 @@ impl App {
                 Done::Cable(Err(e)) | Done::Voice(Err(e)) | Done::Tape(Err(e)) | Done::Target(_, _, Err(e)) => self.say(format!("{e:#}")),
             }
         }
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) { self.open(f.path().to_path_buf()); }
+        let mut clips = vec![];
+        for f in ctx.input(|i| i.raw.dropped_files.clone()) { let p = f.path().to_path_buf(); if self.page == Page::Make && (p.is_dir() || clip::KINDS.iter().any(|k| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(k)))) { clips.push(p); } else { self.open(p); } }
+        if !clips.is_empty() { self.add_clips(ctx, clips); }
+        // A voice that knows its own pitch finds its place as soon as Mynah knows yours.
+        if self.sound.natural > 0.0 && !self.sound.fitted && self.cfg.pitch > 0.0 && !self.taped() && (self.sound.lively <= 0.0 || self.cfg.lively > 0.0 || self.page == Page::Start && self.live.shared.heard_seconds() > TALK + 4.0) && (self.page != Page::Start || self.live.shared.heard_seconds() >= TALK) { self.level(); }
         let m = self.live.shared.matched.lock().take();
         if let Some((id, m)) = m && id == self.cfg.settings.voice {
             self.sound.tune = m.tune; self.sound.fx.matched = m.tone; self.sound.fx.matched_on = true; self.sound.fitted = true; self.push();
@@ -206,8 +271,35 @@ impl App {
                 std::thread::sleep(Duration::from_millis(120)); self.binding = 0; self.push();
             }
         }
-        let hz = self.live.shared.meters.center.get(); if hz > 0.0 && !self.live.shared.tape_on.load(Relaxed) && (hz / self.cfg.pitch.max(1.0)).log2().abs() > 0.04 { self.cfg.pitch = hz; self.dirty.get_or_insert(Instant::now()); }
+        if self.gauged.elapsed().as_secs() >= 2 && !self.taped() {
+            self.gauged = Instant::now();
+            if let Some((hz, span)) = melody::habit(self.picture.melody(MOMENTS).iter().map(|m| m.0), 50) {
+                let c = &mut self.cfg; let calm = |old: f32, new: f32| if old > 0.0 { old * 0.8 + new * 0.2 } else { new }; c.lively = calm(c.lively, span);
+                let hz = calm(c.pitch, hz); if (hz / c.pitch.max(1.0)).log2().abs() > 0.02 { self.dirty.get_or_insert(Instant::now()); } c.pitch = hz;
+            }
+        }
         if self.dirty.is_some_and(|t| t.elapsed().as_millis() > 800) { self.save(); }
+    }
+
+    /// Whether a sound file talks instead of you. Tests can let one stand in for a person.
+    fn taped(&self) -> bool { self.live.shared.tape_on.load(Relaxed) && inspect("MYNAH_AS_MIC").is_none() }
+    /// Puts the voice at its own height, seen from yours, and meets its melody halfway.
+    pub(super) fn level(&mut self) { self.sound.tune.pitch = ((120.0 * (self.sound.natural / self.cfg.pitch).log2()).round() / 10.0).clamp(-24.0, 24.0); self.sound.tune.range = melody::meet(self.sound.lively, self.cfg.lively); self.sound.tune.center = self.cfg.pitch; self.sound.fitted = true; self.push(); }
+    pub(super) fn add_clips(&mut self, ctx: &Context, new: Vec<PathBuf>) {
+        for p in new { if !self.plan.clips.contains(&p) { self.plan.clips.push(p); } } self.recheck(ctx);
+    }
+    pub(super) fn recheck(&mut self, ctx: &Context) {
+        self.plan.heard = None; let Some(tools) = self.tools.clone() else { return }; if self.plan.clips.is_empty() { return; }
+        let (tx, c, paths, clips) = (self.tx.clone(), ctx.clone(), self.paths.clone(), self.plan.clips.clone());
+        std::thread::spawn(move || { let r = fit::check(&paths, &tools, &clips); let _ = tx.send(Done::Checked(clips, r)); c.request_repaint(); });
+    }
+    pub(super) fn pick_clips(&mut self, ctx: &Context, folder: bool) {
+        self.work("Choosing recordings", ctx, move || { let d = rfd::FileDialog::new().set_title("Choose recordings of one person"); let v = if folder { d.pick_folder().map(|p| vec![p]) } else { d.add_filter("Sound", &["wav", "flac", "mp3", "ogg", "m4a"]).pick_files() }; v.map_or(Done::Nothing, Done::Clips) });
+    }
+    /// The first steps. Voices that are in the downloads folder already are offered there.
+    pub(super) fn begin(&mut self, ctx: &Context, step: usize) {
+        self.page = Page::Start; self.go(step); let (tx, c) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || if let Some(d) = open::downloads() { let mut w = open::Watch::new(d, open::now().saturating_sub(60 * 86_400)); w.look(); let mut v = w.look(); v.retain(|p| !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("index"))); v.truncate(3); let _ = tx.send(Done::Nearby(v)); c.request_repaint(); });
     }
 
     /// Offers to install VB-CABLE while the voice has nowhere to go.
@@ -253,11 +345,11 @@ impl App {
                 if new && button_wide(ui, "", "Update", true, VOICE, ui.available_width()).on_hover_text("A newer version of Mynah is ready").clicked() { self.show_update(); }
                 if new { ui.add_space(8.0); }
             }
-            let on = self.page == page; let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click()); let hot = ui.ctx().animate_bool(resp.id, resp.hovered());
+            let on = self.page == page || page == Page::Voices && self.page == Page::Make; let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click()); let hot = ui.ctx().animate_bool(resp.id, resp.hovered());
             if on || hot > 0.0 { ui.painter().rect_filled(r, 9, if on { RAISED } else { mix(PANEL, RAISED, hot * 0.7) }); } if resp.has_focus() { ui.painter().rect_stroke(r, 9, Stroke::new(1.5, VOICE), StrokeKind::Inside); }
             ui.painter().text(r.center_top() + vec2(1.0, 23.0), Align2::CENTER_CENTER, ico, FontId::new(24.0, FontFamily::Name("fill".into())), if on { VOICE } else { DIM });
             ui.painter().text(r.center_bottom() - vec2(0.0, 14.0), Align2::CENTER_CENTER, name, if on { strong(13.5) } else { body(13.5) }, if on { TEXT } else { DIM });
-            if page == Page::Fit && let Some(j) = &self.job { let part = j.progress.lock().part; let b = Rect::from_min_size(r.left_bottom() + vec2(12.0, -5.0), vec2(r.width() - 24.0, 3.0)); ui.painter().rect_filled(b, 2, TRACK); ui.painter().rect_filled(b.with_max_x(b.left() + b.width() * part.clamp(0.0, 1.0)), 2, VOICE); }
+            if page == (if self.making { Page::Voices } else { Page::Fit }) && let Some(j) = &self.job { let part = j.progress.lock().part; let b = Rect::from_min_size(r.left_bottom() + vec2(12.0, -5.0), vec2(r.width() - 24.0, 3.0)); ui.painter().rect_filled(b, 2, TRACK); ui.painter().rect_filled(b.with_max_x(b.left() + b.width() * part.clamp(0.0, 1.0)), 2, VOICE); }
             resp.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, name)); if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() { if self.reading.is_some() { self.stop_reading(true); } self.page = page; }
         }
     }
@@ -361,18 +453,21 @@ impl eframe::App for App {
             if hit(0.05) { raw.events.push(press(a, true)); } if hit(0.15) { raw.events.push(Event::PointerMoved(b)); } if hit(0.25) { raw.events.push(press(b, false)); }
         }
     }
+    /// Also runs while the window is minimised, unlike `ui`: a voice opened in Explorer has to bring it back.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) { self.events(ctx); }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone(); CTX.with(|c| *c.borrow_mut() = ctx.clone());
-        self.events(&ctx);
         let sh = self.live.shared.clone(); self.picture.tick(ui, &sh);
+        if self.page != Page::Start || self.reading.is_some() {
         Panel::left("rail").exact_size(104.0).frame(Frame::new().fill(PANEL).inner_margin(Margin::symmetric(8, 14))).resizable(false).show_separator_line(false).show(ui, |ui| self.rail(ui));
         Panel::bottom("bottom").exact_size(58.0).frame(Frame::new().fill(GROUND).inner_margin(Margin::symmetric(32, 8))).resizable(false).show(ui, |ui| self.bottom(ui));
-        CentralPanel::default().frame(Frame::new().fill(GROUND)).show(ui, |ui| match self.page { Page::Talk => self.talk(ui), Page::Voices => self.voices_page(ui), Page::Fit => self.fit_page(ui), Page::Sound => self.sound_page(ui), Page::How => self.how_page(ui), Page::Setup => self.setup_page(ui) });
-        self.dialogs(&ctx); self.offer(&ctx);
+        }
+        CentralPanel::default().frame(Frame::new().fill(GROUND)).show(ui, |ui| if self.reading.is_some() { let r = ui.max_rect().shrink2(vec2(32.0, 26.0)); self.read_aloud(ui, r) } else { match self.page { Page::Make => self.make_page(ui), Page::Start => self.start_page(ui), Page::Talk => self.talk(ui), Page::Voices => self.voices_page(ui), Page::Fit => self.fit_page(ui), Page::Sound => self.sound_page(ui), Page::How => self.how_page(ui), Page::Setup => self.setup_page(ui) } });
+        self.dialogs(&ctx); self.offer(&ctx); self.ask_found(&ctx); self.notice.store(self.cfg.notice, Relaxed);
 
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let busy = self.busy.last().cloned(); let old = self.message.as_ref().is_some_and(|m| m.1.elapsed().as_secs() > 7 || m.0.is_empty()); if old { self.message = None; }
-        let toast = if hovering { Some("Drop it to add the voice or play the sound".to_string()) } else { self.message.as_ref().map(|m| m.0.clone()).or(busy) };
+        let toast = if hovering { Some(if self.page == Page::Make { "Drop recordings of one person" } else { "Drop it to add the voice or play the sound" }.to_string()) } else { self.message.as_ref().map(|m| m.0.clone()).or(busy) };
         if let Some(t) = toast { Area::new(Id::unique("toast")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -72.0)).order(Order::Tooltip).interactable(false).show(&ctx, |ui| { Frame::new().fill(TEXT).corner_radius(8).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| { ui.set_max_width(560.0); ui.label(RichText::new(t).color(GROUND)); }); }); }
 
         // For checking the look without a person: save one picture of the window and leave.

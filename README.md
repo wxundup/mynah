@@ -18,12 +18,23 @@ The setup is not code signed, so Windows SmartScreen warns about it. Choose **Mo
 
 ## Use it
 
-1. Open Mynah. The first time, it downloads 320 to 490 MB of software for your graphics card from NVIDIA.
-2. Drop a voice (`.pth` or `.zip`) on the window. An `.index` next to it is picked up too. The first voice of each sample
-   rate makes Mynah compile its networks for your graphics card, which takes about a minute, once.
-3. If VB-CABLE is missing, press **Install VB-CABLE**. Mynah downloads it from VB-Audio, checks that VB-Audio signed it,
-   and opens its installer. Restart the PC afterwards.
-4. In the other app, choose **CABLE Output** as the microphone.
+The first time you open Mynah, it takes you through four steps, and sets things up as it goes:
+
+1. **Microphone.** Pick it, talk, and see that Mynah hears you. Meanwhile it downloads 320 to 490 MB of software for your
+   graphics card from NVIDIA.
+2. **Voice.** Add a voice file, find one online, or make one yourself. The first voice of each sample rate makes Mynah
+   compile its networks for your graphics card, which takes about a minute, once.
+3. **Pitch.** Talk for eight seconds. Mynah measures how high your voice is and moves it to the height of the other one. For a
+   voice made in Mynah, it also matches how much the melody moves.
+4. **Discord and games.** If VB-CABLE is missing, Mynah downloads it from VB-Audio, checks that VB-Audio signed it, and opens
+   its installer. In the other app, choose **CABLE Output** as the microphone.
+
+The steps stay in **Settings**, under Help.
+
+There are four ways to add a voice: double-click a `.pth` in Explorer, drop a `.pth` or `.zip` on the window, press **Add a
+voice**, or just download one. Mynah notices voices that arrive in your downloads folder and asks whether to add them. An
+`.index` next to the voice is picked up too. If another program already opens `.pth` files, right-click the file and choose
+**Open with**, then Mynah. You can switch the question about downloads off in Settings.
 
 Your voice never leaves your PC. Use voices of people who agreed to it.
 
@@ -31,7 +42,7 @@ The window has six pages:
 
 - **Talk** shows whether it works: you, the voice, and the ear that hears it. Whatever is broken turns orange.
 - **Voices** picks who you sound like, how high, and how big the throat is. **Set this up for me** takes a clip of the
-  voice, listens to you for ten seconds, and sets all of it.
+  voice, listens to you for ten seconds, and sets all of it. **Make a voice** is here too.
 - **Fit to me** trains the voice on your sounds. See below.
 - **Sound** holds the effects, each with a drawing of what it does.
 - **How it works** explains voices and microphones with your own voice moving through the pictures.
@@ -44,6 +55,26 @@ Hold Shift while dragging for fine steps, double-click a slider to reset it.
 Mynah asks GitHub for a newer version when it opens and every six hours. When there is one, an **Update** button appears
 above Settings. Press it, read what is new, and choose **Update and restart**. Your voices and settings stay. Mynah only
 installs updates signed with its own key. To stop it from looking, switch off **Look for updates by itself** in Settings.
+
+## Make a voice
+
+On **Voices**, press **Make a voice**, then add recordings of one person. Three minutes of clean
+speech are enough and ten are better. Twenty seconds is the minimum, and a voice made from 39 seconds measured clearly further from the person. The usual training takes 20
+minutes on an RTX 5070 Ti; slower cards learn less in the same time, so choose 45 or 90 there. It needs about
+4 GB of free graphics memory and works best with 7.5. You can finish early and keep
+what it has learned.
+
+In tests with two volunteers the finished voice came close to the real person, but it is not a perfect copy. It copies the
+sound of a voice, not the way its owner talks: accent and rhythm stay yours. Mynah meets the melody halfway, which you can
+change with **Ups and downs** on Voices. The numbers are in [the research note](docs/voice-research.md#making-a-voice-from-a-few-clips).
+
+The first time, it downloads the training tools, about 3.9 GB, or 350 MB when Fit to me is installed already. They include
+RVC's open base model and [Mini LibriSpeech](https://www.openslr.org/31/), recordings of 26 volunteers reading aloud
+(CC BY 4.0). Mynah checks every recording and says which ones it leaves out and why: music behind the voice, distortion,
+or the sound of a phone call. Only make a voice of someone who agreed to it.
+
+[docs/voice-research.md](docs/voice-research.md) has how it learns and what that measured. The finished `voice.pth` and
+`voice.index` are in `%LOCALAPPDATA%\Mynah\voices`, in the folder of the voice, in RVC's usual format.
 
 ## Fit a voice to yourself
 

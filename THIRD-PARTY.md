@@ -3,7 +3,7 @@
 | Part | Used for | License |
 |---|---|---|
 | [NVIDIA TensorRT 11.5](https://developer.nvidia.com/tensorrt) (headers in `vendor`) | Running the networks | Headers Apache 2.0. The DLLs are not included, see below |
-| [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) and [Applio](https://github.com/IAHispano/Applio) | Voice network design, checkpoint format, network code used by `tools/train.py` | MIT |
+| [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) and [Applio](https://github.com/IAHispano/Applio) | Voice network design, checkpoint format, network code used by `tools/train.py` and `tools/make.py`. The base model for Make a voice is downloaded from Applio's collection | MIT |
 | [ContentVec](https://github.com/auspicious3000/contentvec) | Understanding speech | MIT |
 | [Spin](https://github.com/vectominist/spin) | Understanding speech, for voices trained with it | MIT |
 | [RMVPE](https://github.com/Dream-High/RMVPE) | Pitch | Apache 2.0 |
@@ -24,6 +24,9 @@ when someone asks for it. Its licence forbids building it into another program's
 
 Not included either: NVIDIA's TensorRT libraries. Mynah downloads them from NVIDIA's own package server to the PC that uses
 them, under [NVIDIA's licence](vendor/tensorrt/NVIDIA-LICENSE.txt), which the setup shows first.
+
+Make a voice also downloads [Mini LibriSpeech](https://www.openslr.org/31/), volunteers reading aloud, based on LibriSpeech by
+Vassil Panayotov and others (2015), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Mynah uses it only for training on that PC.
 
 No Vonovox code is in here. The Spin weights are the ones in [Applio's collection](https://huggingface.co/IAHispano/Applio/tree/main/Resources/embedders/spin),
 byte for byte. The full licence texts are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

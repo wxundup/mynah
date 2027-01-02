@@ -36,19 +36,67 @@ const MODELS: [(&str, u64, &str); 3] = [
     ),
 ];
 
+/// What making a voice needs on top: RVC's open base model, and volunteers reading aloud (Mini LibriSpeech, CC BY 4.0).
+const MAKE: [(&str, &str, &str, u64, &str); 3] = [
+    (
+        "the base model, 1 of 2",
+        "rvc/models/pretraineds/hifi-gan/f0G48k.pth",
+        "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/pretrained_v2/f0G48k.pth",
+        75465569,
+        "b5d51f589cc3632d4eae36a315b4179397695042edc01d15312e1bddc2b764a4",
+    ),
+    (
+        "the base model, 2 of 2",
+        "rvc/models/pretraineds/hifi-gan/f0D48k.pth",
+        "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/pretrained_v2/f0D48k.pth",
+        142875703,
+        "2269b73c7a4cf34da09aea99274dabf99b2ddb8a42cbfb065fb3c0aa9a2fc748",
+    ),
+    (
+        "recordings of volunteers",
+        PEOPLE,
+        "https://www.openslr.org/resources/31/dev-clean-2.tar.gz",
+        126046265,
+        "176ec501490eced2d6c1f89f4f0ddc7dfe799e649e5322f8ba49fe3ff50c8012",
+    ),
+];
+pub const PEOPLE: &str = "volunteers.tar.gz";
+const SCRIPTS: [(&str, &[u8]); 3] = [
+    ("train.py", include_bytes!("../tools/train.py")),
+    ("make.py", include_bytes!("../tools/make.py")),
+    ("nets.py", include_bytes!("../tools/nets.py")),
+];
+
 fn root(data: &Path) -> PathBuf {
     data.join("training/v1")
 }
+/// An update of Mynah brings newer programs, and the environment around them stays as it is.
+fn scripts(d: &Path) -> Result<()> {
+    for (name, text) in SCRIPTS {
+        if fs::read(d.join(name)).ok().as_deref() != Some(text) {
+            fs::write(d.join(name), text)?;
+        }
+    }
+    Ok(())
+}
+/// Whether everything for making a voice is here, not only for fitting one.
+pub fn can_make(tools: &Tools) -> bool {
+    tools.script.parent().is_some_and(|d| {
+        MAKE.iter()
+            .all(|(_, p, _, n, _)| d.join(p).metadata().is_ok_and(|m| m.len() == *n))
+    })
+}
 pub fn find(data: &Path) -> Option<Tools> {
     let d = root(data);
+    if d.join("ready").is_file() {
+        scripts(&d).ok()?;
+    }
     let tools = Tools {
         python: d.join(".venv/Scripts/python.exe"),
         script: d.join("train.py"),
     };
     (d.join("ready").is_file()
         && tools.python.is_file()
-        && tools.script.is_file()
-        && d.join("nets.py").is_file()
         && d.join("rvc/lib/algorithm/synthesizers.py").is_file()
         && MODELS.iter().all(|(p, n, _)| {
             d.join("rvc/models")
@@ -128,7 +176,22 @@ fn run(d: &Path, exe: &str, args: &[&str]) -> Result<()> {
     }
     Ok(())
 }
-pub fn install(data: &Path, show: &dyn Fn(&str, f32)) -> Result<Tools> {
+/// Gets the tools, and with `make` also what it takes to make a voice from nothing. Whatever is here already is skipped.
+pub fn install(data: &Path, make: bool, show: &dyn Fn(&str, f32)) -> Result<Tools> {
+    let tools = fitting(data, show)?;
+    let d = root(data);
+    for (what, p, url, size, hash) in MAKE.iter().filter(|_| make) {
+        if !d.join(p).metadata().is_ok_and(|m| m.len() == *size) {
+            let part = d.join(format!("{p}.part"));
+            get(url, &part, *size, hash, &|n| {
+                show(&format!("Downloading {what}"), n)
+            })?;
+            fs::rename(part, d.join(p))?;
+        }
+    }
+    Ok(tools)
+}
+fn fitting(data: &Path, show: &dyn Fn(&str, f32)) -> Result<Tools> {
     let d = root(data);
     fs::create_dir_all(&d)?;
     let _lock = fs::File::create(d.join("install.lock"))?;
@@ -159,8 +222,7 @@ pub fn install(data: &Path, show: &dyn Fn(&str, f32)) -> Result<Tools> {
         &|n| show("Downloading Applio", n),
     )?;
     unpack(&a, &d, false)?;
-    fs::write(d.join("train.py"), include_bytes!("../tools/train.py"))?;
-    fs::write(d.join("nets.py"), include_bytes!("../tools/nets.py"))?;
+    scripts(&d)?;
     let torch = TORCH.0.replace("%2B", "+");
     let (from, here) = (format!("{TORCH_FROM}{}", TORCH.0), format!("./{torch}"));
     fs::write(
@@ -266,12 +328,13 @@ mod tests {
     #[ignore = "Downloads several GB and requires NVIDIA CUDA"]
     fn fresh_install() {
         let data = std::env::current_dir().unwrap().join("target/fit smoke");
-        let t = install(&data, &|s, n| {
+        let t = install(&data, true, &|s, n| {
             if n < 0. || n == 1. {
                 println!("{s}")
             }
         })
         .unwrap();
         assert_eq!(find(&data).unwrap().python, t.python);
+        assert!(can_make(&t));
     }
 }

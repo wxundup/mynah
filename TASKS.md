@@ -44,3 +44,14 @@ Asked 2026-12-29: an update system, a setup and a release, to give Mynah to some
 - [x] A setup that needs no administrator, and fetches the right NVIDIA files on the first start
 - [x] Updates from inside Mynah, signed with the project's own key
 - [x] One command that builds and publishes a release (`tools/release.py`)
+
+Asked 2027-01-01: voices from Explorer, making a voice from a few clips, and first steps for newcomers
+
+- [x] A `.pth` opened in File Explorer is added, also when Mynah is already running
+- [x] Mynah notices a voice that was just downloaded and asks whether to add it
+- [x] Make a voice from a few clips, inside the app
+- [x] Training compared with real recordings of volunteers, never with generated speech. Close to the person, not one to one: accent and rhythm stay with whoever talks. Numbers in docs/voice-research.md, `tools/real.py` repeats them
+- [ ] Somebody listens to a made voice. So far only measured
+- [ ] Try Make a voice on a real card with 6 or 8 GB. It learns in smaller steps there, tested only with a limit on a 16 GB card
+- [x] First steps: microphone, first voice, pitch, Discord. Mynah does the settings
+- [ ] Buttons on a Stream Deck (asked 2026-12-29, not started)

@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
-mod gui { pub mod app; pub mod art; pub mod pages; pub mod scene; pub mod widgets; }
+mod gui { pub mod app; pub mod art; pub mod make; pub mod start; pub mod pages; pub mod scene; pub mod widgets; }
 use eframe::egui;
-use mynah::{setup::{Paths, compile_mode}, store::Config};
+use mynah::{open, setup::{Paths, compile_mode}, store::Config};
 
 fn main() {
     if compile_mode() { return; }
@@ -9,8 +9,8 @@ fn main() {
 }
 fn start() -> anyhow::Result<()> {
     let paths = Paths::find()?;
-    // Two copies would fight over the same microphone and cable.
-    let _one = match single() { Some(l) => l, None => { rfd::MessageDialog::new().set_title("Mynah").set_description("Mynah is already open.").show(); return Ok(()); } };
+    // Two copies would fight over the same microphone and cable, so the second one passes its files on and leaves.
+    let _one = match single() { Some(l) => l, None => return open::hand_over(&paths, &open::asked()) };
     let cfg = Config::load(&paths);
     let mark = image::load_from_memory(include_bytes!("../assets/mark.png"))?.to_rgba8();
     let icon = egui::IconData { width: mark.width(), height: mark.height(), rgba: mark.into_raw() };
@@ -19,7 +19,8 @@ fn start() -> anyhow::Result<()> {
     eframe::run_native("Mynah", eframe::NativeOptions { viewport: view, ..Default::default() }, Box::new(|cc| Ok(Box::new(gui::app::App::new(cc, paths, cfg))))).map_err(|e| anyhow::anyhow!("{e}"))
 }
 fn single() -> Option<windows::Win32::Foundation::HANDLE> {
-    use windows::{Win32::{Foundation::{ERROR_ALREADY_EXISTS, GetLastError}, System::Threading::CreateMutexW}, core::w};
-    // The setup waits for this too, see tools/setup.iss. Tests may run next to an open Mynah.
-    unsafe { let h = CreateMutexW(None, false, w!("Local\\Mynah")).ok()?; (GetLastError() != ERROR_ALREADY_EXISTS || std::env::var_os("MYNAH_DATA").is_some()).then_some(h) }
+    use windows::{Win32::{Foundation::{ERROR_ALREADY_EXISTS, GetLastError}, System::Threading::CreateMutexW}, core::HSTRING};
+    // The setup waits for this too, see tools/setup.iss. Tests have a folder of their own and may run next to an open Mynah.
+    let name = match std::env::var("MYNAH_DATA") { Ok(d) => format!("Local\\Mynah {}", d.replace(['\\', '/'], "|")), Err(_) => "Local\\Mynah".into() };
+    unsafe { let h = CreateMutexW(None, false, &HSTRING::from(name)).ok()?; (GetLastError() != ERROR_ALREADY_EXISTS).then_some(h) }
 }

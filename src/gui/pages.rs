@@ -5,7 +5,8 @@ use mynah::{convert::{PitchModel, Timing}, fit, fx::{Fx, MicKind}, live::*, setu
 use std::{path::PathBuf, sync::atomic::Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Page { Talk, Voices, Fit, Sound, How, Setup }
+pub enum Page { Talk, Voices, Fit, Sound, How, Setup, /// Opened from Voices, and the first steps.
+    Make, Start }
 pub const PAGES: [(Page, &str, &str); 6] = [(Page::Talk, icon::CHAT, "Talk"), (Page::Voices, icon::BIRD, "Voices"), (Page::Fit, icon::FITS, "Fit to me"), (Page::Sound, icon::SLIDERS, "Sound"), (Page::How, icon::BOOK, "How it works"), (Page::Setup, icon::GEAR, "Settings")];
 
 const SPEEDS: [(&str, &str, Timing); 4] = [
@@ -30,16 +31,16 @@ pub const LINES: [&str; 40] = [
     "Fresh fish, fried onions and fennel, for only four pounds fifty.", "I missed the bus, so I ran the whole way and arrived first.", "Good night, everyone. Thanks for playing, that was a lot of fun.", "Now say something of your own, whatever you like, for as long as you like.",
 ];
 /// How much of your voice is enough, in seconds.
-const ENOUGH: f32 = 300.0; const LEAST: f32 = 45.0;
+pub(super) const ENOUGH: f32 = 300.0; const LEAST: f32 = 45.0;
 
 /// Fills one place on the page and leaves the rest of the layout alone.
-fn at(ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui)) { let mut c = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::top_down(Align::Min))); c.set_clip_rect(r.expand(3.0).intersect(ui.clip_rect())); f(&mut c); }
-fn title(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).font(strong(28.0)).color(TEXT)).wrap()); }
-fn text(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).size(15.5).line_height(Some(22.0)).color(mix(DIM, TEXT, 0.45))).wrap()); }
+pub(super) fn at(ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui)) { let mut c = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::top_down(Align::Min))); c.set_clip_rect(r.expand(3.0).intersect(ui.clip_rect())); f(&mut c); }
+pub(super) fn title(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).font(strong(28.0)).color(TEXT)).wrap()); }
+pub(super) fn text(ui: &mut Ui, t: &str) { ui.add(Label::new(RichText::new(t).size(15.5).line_height(Some(22.0)).color(mix(DIM, TEXT, 0.45))).wrap()); }
 /// Downloaded voices can have names as long as a sentence.
-fn short(n: &str) -> String { let n = n.trim_end_matches(" for me"); if n.chars().count() > 26 { format!("{}…", n.chars().take(25).collect::<String>().trim_end()) } else { n.into() } }
-fn left(s: f32) -> String { match (s / 60.0).round() as u32 { 0 => "less than a minute left".into(), 1 => "about a minute left".into(), m @ 2..=90 => format!("about {m} minutes left"), m => format!("about {} hours left", (m + 30) / 60) } }
-fn clock(s: f32) -> String { format!("{}:{:02}", s as u32 / 60, s as u32 % 60) }
+pub(super) fn short(n: &str) -> String { let n = n.trim_end_matches(" for me"); if n.chars().count() > 26 { format!("{}…", n.chars().take(25).collect::<String>().trim_end()) } else { n.into() } }
+pub(super) fn left(s: f32) -> String { match (s / 60.0).round() as u32 { 0 => "less than a minute left".into(), 1 => "about a minute left".into(), m @ 2..=90 => format!("about {m} minutes left"), m => format!("about {} hours left", (m + 30) / 60) } }
+pub(super) fn clock(s: f32) -> String { format!("{}:{:02}", s as u32 / 60, s as u32 % 60) }
 pub(super) fn bar(ui: &mut Ui, part: f32, tint: Color32) { let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover()); ui.painter().rect_filled(r, 3, TRACK); ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * part.clamp(0.0, 1.0)), 3, tint); }
 
 impl App {
@@ -118,9 +119,9 @@ impl App {
             let r = self.art.fit(&ctx, 0, rect.with_min_x(rect.left() + wall + 80.0).shrink(20.0), vec2(0.5, 0.5)); self.art.draw(ui.painter(), 0, r, Color32::from_gray(110));
             at(ui, rect.with_max_x(rect.left() + wall + 40.0), |ui| {
                 title(ui, "Give the bird a voice"); ui.add_space(4.0);
-                text(ui, "A voice is a .pth file, usually with an .index file next to it. People share them on sites for RVC voices, or you train your own from recordings.");
+                text(ui, "A voice is a .pth file, usually with an .index file next to it. People share them on sites for RVC voices, or you make your own from recordings.");
                 text(ui, "Drop the file or its .zip into this window, or choose it here."); ui.add_space(10.0);
-                if button(ui, icon::PLUS, "Add a voice", true, VOICE).clicked() { self.add_voice(&ctx); }
+                ui.horizontal(|ui| { if button(ui, icon::PLUS, "Add a voice", true, VOICE).clicked() { self.add_voice(&ctx); } if button(ui, icon::WAVE, "Make a voice", false, VOICE).clicked() { self.page = Page::Make; } });
             });
             return;
         }
@@ -142,7 +143,7 @@ impl App {
                 }
             }); });
             if let Some(p) = pick { self.choose(p); }
-            ui.add_space(6.0); if button_wide(ui, icon::PLUS, "Add a voice", false, VOICE, wall - 12.0).clicked() { self.add_voice(&ctx); }
+            ui.add_space(6.0); ui.horizontal(|ui| { let w = (wall - 20.0) / 2.0; if button_wide(ui, icon::PLUS, "Add a voice", false, VOICE, w).clicked() { self.add_voice(&ctx); } if button_wide(ui, icon::WAVE, "Make a voice", false, VOICE, w).clicked() { self.page = Page::Make; } });
         });
 
         let right = rect.with_min_x(rect.left() + wall + 36.0); let Some(v) = self.voice().cloned() else {
@@ -253,9 +254,14 @@ impl App {
         false
     }
 
-    fn training_setup(&mut self, ui: &mut Ui) {
+    /// With `make`, also what is needed to make a voice from nothing.
+    pub(super) fn training_setup(&mut self, ui: &mut Ui, make: bool) {
         heading(ui, "Training tools");
-        text(ui, "Mynah needs Python, PyTorch, Applio and two audio models to fit a voice on this PC. The download is about 3.5 GB.");
+        text(ui, match (make, self.tools.is_some()) {
+            (true, true) => "One more download, about 350 MB: an open base voice that learns to be somebody else, and volunteers reading aloud, so that it learns to understand everyone.",
+            (true, false) => "Mynah needs Python, PyTorch, Applio, an open base voice and recordings of volunteers to make a voice on this PC. The download is about 3.9 GB, once.",
+            _ => "Mynah needs Python, PyTorch, Applio and two audio models to fit a voice on this PC. The download is about 3.5 GB.",
+        });
         ui.add_space(8.0);
         if let Some(status) = &self.installing {
             let (stage, part) = status.lock().clone();
@@ -272,7 +278,7 @@ impl App {
             self.installing = Some(status.clone());
             let (data, tx, ctx) = (self.paths.data.clone(), self.tx.clone(), ui.ctx().clone());
             std::thread::spawn(move || {
-                let result = mynah::training::install(&data, &|stage, part| {
+                let result = mynah::training::install(&data, make, &|stage, part| {
                     let mut last = status.lock();
                     if last.0 != stage || (part - last.1).abs() >= 0.01 || part == 1.0 {
                         *last = (stage.to_owned(), part);
@@ -287,10 +293,9 @@ impl App {
 
     pub(super) fn fit_page(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect().shrink2(vec2(32.0, 26.0)); let ctx = ui.ctx().clone();
-        if self.reading.is_some() { return self.read_aloud(ui, rect); }
-        let Some(v) = self.voice().cloned() else { at(ui, rect, |ui| { title(ui, "Fit a voice to you"); text(ui, "You will need an RVC v2 voice and the recordings it was trained on."); ui.add_space(8.0); if button(ui, icon::PLUS, "Add a voice", true, VOICE).clicked() { self.add_voice(&ctx); } if self.tools.is_none() { ui.add_space(24.0); self.training_setup(ui); } }); return };
+        let Some(v) = self.voice().cloned() else { at(ui, rect, |ui| { title(ui, "Fit a voice to you"); text(ui, "You will need an RVC v2 voice and the recordings it was trained on."); ui.add_space(8.0); if button(ui, icon::PLUS, "Add a voice", true, VOICE).clicked() { self.add_voice(&ctx); } if self.tools.is_none() { ui.add_space(24.0); self.training_setup(ui, false); } }); return };
         let i = self.bird(&v.id); let left = rect.with_max_x(rect.left() + rect.width() * 0.46); let right = rect.with_min_x(rect.left() + rect.width() * 0.46 + 44.0); let p = ui.painter().clone();
-        let job = self.job.as_ref().map(|j| j.progress.lock().clone());
+        let job = self.job.as_ref().filter(|_| !self.making).map(|j| j.progress.lock().clone());
 
         // The picture: two drawings that slide into each other as the training gets better.
         let pic = Rect::from_min_max(left.min + vec2(0.0, 232.0), left.max); let near = match &job { Some(j) => j.curve.last().map_or(0.12, |k| (0.12 + 0.95 * (1.0 - k / j.curve[0])).clamp(0.12, 0.92)), None if v.epochs.starts_with("fitted") => 0.92, None => 0.12 };
@@ -304,12 +309,13 @@ impl App {
             text(ui, "Here it practises on your sounds, so it has to guess less. The fitted voice is added next to this one, so you can compare them. The difference can be small.");
         });
         at(ui, right, |ui| { ScrollArea::vertical().id_salt("fit").auto_shrink([false, false]).show(ui, |ui| {
+            if self.making { heading(ui, "Busy"); text(ui, "Mynah is making a voice. You can fit one when that is done."); return; }
             if let Some(j) = job { self.training(ui, &j); return; }
             if let Some((a, b)) = self.pair.clone() && self.voices.iter().any(|v| v.id == a) && self.voices.iter().any(|v| v.id == b) {
                 heading(ui, "Hear the difference"); text(ui, "Turn on Hear myself below, talk, and switch between the two."); let now = self.cfg.settings.voice.clone(); let w = (ui.available_width() - 16.0) / 2.0;
                 ui.horizontal(|ui| { if button_wide(ui, "", "Before", now == a, VOICE, w).clicked() { self.choose(a); } if button_wide(ui, icon::ME, "Fitted to me", now == b, VOICE, w).clicked() { self.choose(b); } }); ui.add_space(18.0);
             }
-            let Some(tools) = self.tools.clone() else { self.training_setup(ui); return };
+            let Some(tools) = self.tools.clone() else { self.training_setup(ui, false); return };
             let have = self.mine; let folder = self.cfg.recordings.iter().find(|r| r.0 == v.id).map(|r| r.1.clone());
             if let Some(d) = &folder && self.survey.as_ref().is_none_or(|s| s.0 != *d) { self.count_folder(&ctx, v.id.clone(), d.clone()); }
             let step = |ui: &mut Ui, ok: bool, t: &str| { ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover()); if ok { ui.painter().circle_filled(r.center(), 11.0, YOU); ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::CHECK, body(14.0), GROUND); } else { ui.painter().circle_stroke(r.center(), 10.0, Stroke::new(1.5, DIM)); } heading(ui, t); }); };
@@ -331,9 +337,9 @@ impl App {
             note(ui, "Takes about three minutes. You can keep talking meanwhile, but a game will run slower.", DIM);
         }); });
     }
-    fn training(&mut self, ui: &mut Ui, j: &fit::Progress) {
+    pub(super) fn training(&mut self, ui: &mut Ui, j: &fit::Progress) {
         heading(ui, if j.stage.is_empty() { "Starting" } else { &j.stage }); let learning = j.stage == "Training";
-        text(ui, match j.stage.as_str() { "Training" => "The line shows how far your sounds still are from the sounds the voice knows. It falls quickly at first and then flattens out.", "" => "Loading the training tools.", _ => "Listening to every recording once. The next time this voice is fitted, this step is skipped." });
+        text(ui, match j.stage.as_str() { "Training" if self.making => "The line shows how far the voice is from the real recordings. It falls quickly at first. The last half of the time goes into the fine grain of the sound, which the line hardly shows.", "Training" => "The line shows how far your sounds still are from the sounds the voice knows. It falls quickly at first and then flattens out.", "" => "Loading the training tools.", _ if self.making => "Listening to the recordings, and to volunteers, before it starts to learn.", _ => "Listening to every recording once. The next time this voice is fitted, this step is skipped." });
         ui.add_space(6.0); bar(ui, j.part, VOICE); ui.add_space(12.0);
         if learning && j.curve.len() > 1 {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 8.0, 220.0), Sense::hover()); let p = ui.painter(); let top = j.curve.iter().fold(0f32, |a, v| a.max(*v)); p.hline(r.x_range(), r.bottom(), Stroke::new(1.0, LINE));
@@ -342,9 +348,11 @@ impl App {
             let end = *pts.last().unwrap(); let first = pts[0]; p.line(pts, Stroke::new(2.5, VOICE)); p.circle_filled(end, 5.0, VOICE);
             p.text(first + vec2(12.0, 0.0), Align2::LEFT_CENTER, "How it began", body(13.5), DIM); if j.part > 0.25 { p.text(end - vec2(0.0, 14.0), Align2::CENTER_BOTTOM, format!("{:.0}% closer", 100.0 * (1.0 - j.error / top)), strong(15.0), TEXT); }
         }
-        ui.add_space(12.0); if button(ui, "", "Stop", false, VOICE).clicked() { self.job = None; self.say("Stopped. Nothing was changed."); }
+        ui.add_space(12.0);
+        if self.making && learning && j.part > 0.1 && button(ui, icon::CHECK, "Finish now and keep it", false, VOICE).on_hover_text("Ends the training early. The voice has learned most of it in the first half.").clicked() { let _ = std::fs::write(fit::finish(&self.paths), b""); self.say("Finishing. This takes a few seconds."); }
+        if button(ui, "", "Stop", false, VOICE).clicked() { self.job = None; self.making = false; self.say("Stopped. Nothing was changed."); }
     }
-    fn read_aloud(&mut self, ui: &mut Ui, rect: Rect) {
+    pub(super) fn read_aloud(&mut self, ui: &mut Ui, rect: Rect) {
         let sh = self.live.shared.clone(); let now = sh.reading.lock().as_ref().map_or(0, |r| r.len()) as f32 / 48_000.0; let talking = sh.meters.talking.load(Relaxed); let all = self.mine + now;
         let Some(r) = &mut self.reading else { return }; let line = LINES[r.line % LINES.len()];
         // The next sentence comes by itself once this one was said.
@@ -429,6 +437,8 @@ impl App {
                 if button_wide(ui, "", &label, self.update.is_some(), VOICE, 150.0).clicked() { if self.update.is_some() { self.show_update(); } else { self.look(&ctx, true); } }
             }); });
             ch |= toggle(ui, "Look for updates by itself", "Asks GitHub when Mynah opens and every six hours. Nothing is installed until you say so.", &mut self.cfg.updates);
+            ui.add_space(14.0); heading(ui, "Help"); ch |= toggle(ui, "Ask about downloaded voices", "Looks at the names of new files in your downloads folder, and asks whether to add a voice.", &mut self.cfg.notice);
+            if button(ui, icon::BOOK, "Show me the first steps", false, VOICE).clicked() { let c = ui.ctx().clone(); self.begin(&c, 0); }
             ui.add_space(14.0); let c = &mut self.cfg.settings;
             CollapsingHeader::new(RichText::new("For the curious").font(strong(17.0))).show(ui, |ui| {
                 ui.label(RichText::new("Finds your pitch with").color(DIM)); for (k, a, b) in [(PitchModel::Rmvpe, "RMVPE", "Most reliable, also with noise around you"), (PitchModel::Fcpe, "FCPE", "Lighter on the graphics card")] { if menu_row(ui, a, b, c.pitch_model == k).clicked() { c.pitch_model = k; ch = true; } }
@@ -444,11 +454,11 @@ impl App {
         let rows = std::iter::once(("Automatic".to_string(), auto.map_or("Nothing found".into(), |d| format!("Now {}", d.name)), now.is_empty())).chain(all.iter().map(|d| (d.name.clone(), d.detail.clone(), d.id == now))).collect();
         (if now.is_empty() { auto.map_or("Nothing found".to_string(), |d| d.name.clone()) } else { all.iter().find(|d| d.id == now).map_or("Not connected".into(), |d| d.name.clone()) }, rows)
     }
-    fn mic_picker(&mut self, ui: &mut Ui) {
+    pub(super) fn mic_picker(&mut self, ui: &mut Ui) {
         let sh = self.live.shared.clone(); let d = sh.devices.load_full(); let c = &mut self.cfg.settings; let (now, rows) = Self::choices(&d.inputs, d.input(""), &c.input);
         if let Some(i) = picker(ui, "in", &now, if sh.input_error.lock().is_empty() || sh.tape_on.load(Relaxed) { TEXT } else { ALERT }, &rows) { c.input = if i == 0 { String::new() } else { d.inputs[i - 1].id.clone() }; self.push(); }
     }
-    fn out_picker(&mut self, ui: &mut Ui) {
+    pub(super) fn out_picker(&mut self, ui: &mut Ui) {
         let sh = self.live.shared.clone(); let d = sh.devices.load_full(); let c = &mut self.cfg.settings; let (now, rows) = Self::choices(&d.outputs, d.output(""), &c.output);
         if let Some(i) = picker(ui, "out", &now, if sh.output_error.lock().is_empty() { TEXT } else { ALERT }, &rows) { c.output = if i == 0 { String::new() } else { d.outputs[i - 1].id.clone() }; self.push(); }
     }

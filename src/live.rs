@@ -39,7 +39,7 @@ pub enum State { #[default] NoVoice, /// Downloading NVIDIA's files: bytes so fa
 /// A number the interface may read at any time.
 #[derive(Default)]
 pub struct Num(AtomicU32);
-impl Num { pub fn get(&self) -> f32 { f32::from_bits(self.0.load(Relaxed)) } fn set(&self, v: f32) { self.0.store(v.to_bits(), Relaxed) } fn ease(&self, v: f32, k: f32) { let o = self.get(); self.set(if o == 0.0 { v } else { o + (v - o) * k }) } }
+impl Num { fn at(v: f32) -> Self { Self(AtomicU32::new(v.to_bits())) } pub fn get(&self) -> f32 { f32::from_bits(self.0.load(Relaxed)) } fn set(&self, v: f32) { self.0.store(v.to_bits(), Relaxed) } fn ease(&self, v: f32, k: f32) { let o = self.get(); self.set(if o == 0.0 { v } else { o + (v - o) * k }) } }
 
 #[derive(Default)]
 pub struct Meters {
@@ -75,7 +75,7 @@ pub struct Shared {
 impl Shared {
     fn new(settings: Settings, devices: Devices) -> Self {
         Self {
-            settings: ArcSwap::from_pointee(settings), devices: ArcSwap::from_pointee(devices), state: Default::default(), meters: Default::default(), scope: Default::default(),
+            settings: ArcSwap::from_pointee(settings), devices: ArcSwap::from_pointee(devices), state: Default::default(), meters: Meters { input: Num::at(-120.0), output: Num::at(-120.0), ..Default::default() }, scope: Default::default(),
             input_error: Default::default(), output_error: Default::default(), monitor_error: Default::default(), tape: ArcSwap::from_pointee(None), tape_at: Default::default(), tape_on: Default::default(), tape_loop: Default::default(),
             heard: Default::default(), reading: Default::default(), matching: Default::default(), matched: Default::default(), want_match: Default::default(), recorder: Default::default(), recording: Default::default(), reload: Default::default(), quit: Default::default(),
         }

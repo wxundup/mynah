@@ -27,6 +27,16 @@ impl Melody {
     pub fn stretch(&self, hz: f32) -> f32 { self.live(hz) * (1.0 - self.singing) + self.frozen * self.singing }
 }
 
+/// The usual pitch of a voice in Hz, and how far it goes up and down in semitones: the span of two thirds of its pitches.
+/// Nothing below three seconds of voice.
+pub fn habit(f0: impl Iterator<Item = f32>, second: usize) -> Option<(f32, f32)> {
+    let mut v: Vec<f32> = f0.filter(|f| *f > 0.0).map(|f| 12.0 * f.log2()).collect(); if v.len() < 3 * second { return None; }
+    v.sort_by(f32::total_cmp); let at = |p: f32| v[((v.len() - 1) as f32 * p) as usize]; Some(((at(0.5) / 12.0).exp2(), at(0.84) - at(0.16)))
+}
+/// How much bigger your melody should be for a voice livelier than you. Half the way: measured on real people, that
+/// brings most of the gain, and all of the way makes the voice rough.
+pub fn meet(voice: f32, you: f32) -> f32 { if voice <= 0.0 || you <= 0.0 { 1.0 } else { ((voice / you).clamp(0.6, 2.0).sqrt() * 20.0).round() / 20.0 } }
+
 /// The pitch of a held note, if this is one.
 fn held(f0: &[f32]) -> Option<f32> {
     if f0.len() < HELD || f0.iter().any(|f| *f <= 0.0) { return None; }
@@ -39,6 +49,12 @@ fn held(f0: &[f32]) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_livelier_voice_makes_your_melody_bigger_but_never_wild() {
+        let talk = |semis: f32| (0..1000).map(move |i| 120.0 * (semis / 2.0 * (i as f32 * 0.07).sin() / 12.0).exp2());
+        let (calm, wild) = (habit(talk(4.0), 100).unwrap().1, habit(talk(12.0), 100).unwrap().1); assert!((wild / calm - 3.0).abs() < 0.1, "{calm} {wild}");
+        assert!((habit(talk(12.0), 100).unwrap().0 - 120.0).abs() < 2.0); assert_eq!(habit(talk(4.0).take(200), 100), None); assert_eq!(meet(0.0, calm), 1.0); assert_eq!(meet(calm, calm), 1.0); assert_eq!(meet(wild, calm), 1.4); assert!(meet(calm, wild) >= 0.75);
+    }
     /// Plays pitches through in blocks of two frames and returns what comes out, in octaves above the input.
     fn play(m: &mut Melody, f: &[f32], range: f32) -> Vec<f32> {
         let mut ring = vec![0.0; 200]; f.chunks(2).flat_map(|b| { ring.drain(..b.len()); ring.extend_from_slice(b); m.hear(&ring, b.len(), range, 120.0); b.iter().map(|f| m.stretch(*f)).collect::<Vec<_>>() }).collect()

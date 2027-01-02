@@ -16,6 +16,7 @@ pub mod mel;
 pub mod melody;
 pub mod micro;
 pub mod nvidia;
+pub mod open;
 pub mod pth;
 pub mod setup;
 pub mod split;

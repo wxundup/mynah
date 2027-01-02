@@ -5,7 +5,9 @@ F0MIN, F0MAX = 1127 * np.log(1 + 50 / 700), 1127 * np.log(1 + 1100 / 700)
 
 def read_index(p):
     import struct
-    b = open(p, "rb").read(); assert b[:4] == b"IwFl"; d, nt = struct.unpack_from("<iq", b, 4)
+    b = open(p, "rb").read()
+    if b[:4] == b"IxF2": return np.frombuffer(b, "<f4", offset=45).reshape(-1, 768).copy()
+    assert b[:4] == b"IwFl"; d, nt = struct.unpack_from("<iq", b, 4)
     o = 4 + 4 + 8 * 3 + 1 + 4 + 8 + 8; assert b[o:o + 4] == b"IxF2"
     n2 = struct.unpack_from("<q", b, o + 8)[0]; o += 4 + 4 + 8 * 3 + 1 + 4; sz = struct.unpack_from("<Q", b, o)[0]; o += 8 + 4 * sz
     o += 1; dm = struct.unpack_from("<Q", b, o)[0]; o += 8 + 8 * dm

@@ -6,17 +6,23 @@ use std::path::{Path, PathBuf};
 /// Everything that belongs to one voice.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Sound { pub tune: Tune, pub fx: Fx, pub target: Option<Profile>, pub target_name: String, pub fitted: bool, /// Which bird stands for it, once you picked one.
+pub struct Sound { pub tune: Tune, pub fx: Fx, pub target: Option<Profile>, pub target_name: String, pub fitted: bool, /// How high the voice speaks by itself, in Hz, where that is known.
+    pub natural: f32, /// How far its pitch goes up and down in its recordings, in semitones, where that is known.
+    pub lively: f32, /// Which bird stands for it, once you picked one.
     pub bird: Option<u8> }
-impl Default for Sound { fn default() -> Self { Self { tune: Tune { center: 0.0, similarity: 0.6, ..Tune::default() }, fx: Fx::default(), target: None, target_name: String::new(), fitted: false, bird: None } } }
+impl Default for Sound { fn default() -> Self { Self { tune: Tune { center: 0.0, similarity: 0.6, ..Tune::default() }, fx: Fx::default(), target: None, target_name: String::new(), fitted: false, natural: 0.0, lively: 0.0, bird: None } } }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config { pub settings: Settings, pub key_mute: u16, pub key_bypass: u16, pub presets: Vec<(String, Fx)>, /// Your usual pitch in Hz, once Mynah has heard you.
-    pub pitch: f32, /// Where the recordings of each voice are, by voice.
+    pub pitch: f32, /// How far your pitch goes up and down when you talk, in semitones.
+    pub lively: f32, /// Where the recordings of each voice are, by voice.
     pub recordings: Vec<(String, PathBuf)>, /// Whether Mynah asks for a newer version by itself.
     pub updates: bool, /// The version that ran last, to say so after an update.
-    pub version: String }
-impl Default for Config { fn default() -> Self { Self { settings: Settings::default(), key_mute: 0, key_bypass: 0, presets: vec![], pitch: 0.0, recordings: vec![], updates: true, version: String::new() } } }
+    pub version: String, /// Whether Mynah asks about voices that were just downloaded, and when it last looked.
+    pub notice: bool, pub looked: u64, /// The first step you are at, or `DONE`. Unknown on a new PC and after an update from before there were any, and both begin with them.
+    pub first: Option<usize> }
+pub const DONE: usize = 9;
+impl Default for Config { fn default() -> Self { Self { settings: Settings::default(), key_mute: 0, key_bypass: 0, presets: vec![], pitch: 0.0, lively: 0.0, recordings: vec![], updates: true, version: String::new(), notice: true, looked: 0, first: None } } }
 
 fn read<T: DeserializeOwned>(p: &Path) -> Option<T> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() }
 fn write<T: Serialize>(p: &Path, v: &T) { if let Ok(b) = serde_json::to_vec_pretty(v) { let _ = voice::write(p, &b); } }

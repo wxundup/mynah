@@ -2,6 +2,14 @@
 
 `python tools/release.py` takes the notes for a release, and for the update window inside Mynah, from the first section. Keep one line per point.
 
+## 0.3.0
+
+- Double-click a `.pth` in File Explorer and Mynah adds the voice, also when it is already open.
+- Mynah notices a voice you just downloaded and asks whether to add it. You can switch that off in Settings.
+- New: Make a voice. A few minutes of one person's recordings become a voice, inside Mynah.
+- New: First steps. Everyone gets them once after this update: your microphone, your voice, its pitch, and Discord. Your voices and settings stay, and you can skip them.
+- Voices made in Mynah also match how much the melody of the person moves, not only how high they talk.
+
 ## 0.2.2
 
 - Downloads are much faster where one connection to the server is slow. Mynah uses eight, and replaces any that crawl.
